@@ -44,33 +44,45 @@ int main(void) {
     tr_input_mouse_move(in, 0.5, 0.5);
     tr_input_key(in, "KeyA", true, TR_MOD_SHIFT); /* physical KeyA */
     tr_input_mouse_button(in, 0, true);
-    usleep(30000);
+    /* Input is flushed on another Xlib connection. Poll observable state rather
+       than assuming an overloaded X server processes the events within 30 ms. */
     char keys[32];
-    XQueryKeymap(d, keys);
-    assert(keys[38 / 8] & (1 << (38 % 8)));
-    assert(keys[50 / 8] & (1 << (50 % 8)));
     Window rr, child;
-    int rx, ry, wx, wy;
-    unsigned mask;
-    assert(XQueryPointer(d, root, &rr, &child, &rx, &ry, &wx, &wy, &mask));
-    assert(rx == 320 && ry == 240 && (mask & Button1Mask));
+    int rx = -1, ry = -1, wx, wy;
+    unsigned mask = 0;
+    bool pressed = false;
+    for (unsigned attempt = 0; attempt < 200; ++attempt) {
+        XQueryKeymap(d, keys);
+        assert(XQueryPointer(d, root, &rr, &child, &rx, &ry, &wx, &wy, &mask));
+        pressed = (keys[38 / 8] & (1 << (38 % 8))) &&
+                  (keys[50 / 8] & (1 << (50 % 8))) &&
+                  rx == 320 && ry == 240 && (mask & Button1Mask);
+        if (pressed) break;
+        usleep(10000);
+    }
+    if (!pressed) fprintf(stderr, "X11 press state: x=%d y=%d mask=0x%x KeyA=%d Shift=%d\n",
+                          rx, ry, mask, !!(keys[38 / 8] & (1 << (38 % 8))),
+                          !!(keys[50 / 8] & (1 << (50 % 8))));
+    assert(pressed);
     tr_input_release_all(in);
     tr_input_mouse_wheel(in, 40, -40);
-    usleep(30000);
-    XQueryKeymap(d, keys);
-    assert(!(keys[38 / 8] & (1 << (38 % 8))));
-    assert(!(keys[50 / 8] & (1 << (50 % 8))));
-    assert(XQueryPointer(d, root, &rr, &child, &rx, &ry, &wx, &wy, &mask));
-    assert(!(mask & Button1Mask));
-    bool key_press = false, key_release = false, wheel = false;
-    while (XPending(d)) {
-        XEvent e;
-        XNextEvent(d, &e);
-        if (e.type == KeyPress && e.xkey.keycode == 38) key_press = true;
-        if (e.type == KeyRelease && e.xkey.keycode == 38) key_release = true;
-        if (e.type == ButtonPress && e.xbutton.button == 4) wheel = true;
+    bool key_press = false, key_release = false, wheel = false, released = false;
+    for (unsigned attempt = 0; attempt < 200; ++attempt) {
+        XQueryKeymap(d, keys);
+        assert(XQueryPointer(d, root, &rr, &child, &rx, &ry, &wx, &wy, &mask));
+        released = !(keys[38 / 8] & (1 << (38 % 8))) &&
+                   !(keys[50 / 8] & (1 << (50 % 8))) && !(mask & Button1Mask);
+        while (XPending(d)) {
+            XEvent e;
+            XNextEvent(d, &e);
+            if (e.type == KeyPress && e.xkey.keycode == 38) key_press = true;
+            if (e.type == KeyRelease && e.xkey.keycode == 38) key_release = true;
+            if (e.type == ButtonPress && e.xbutton.button == 4) wheel = true;
+        }
+        if (released && key_press && key_release && wheel) break;
+        usleep(10000);
     }
-    assert(key_press && key_release && wheel);
+    assert(released && key_press && key_release && wheel);
     const uint8_t text[] = "TailRemote X11 UTF-8: 日本語\n";
     assert(tr_clipboard_write("text/plain;charset=utf-8", text, sizeof(text) - 1) == 0);
     char mime[128] = {0};
