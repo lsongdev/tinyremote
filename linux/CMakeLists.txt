@@ -210,6 +210,23 @@ set(TR_LINUX_SOURCES
 )
 
 add_executable(tailremote ${TR_LINUX_SOURCES})
+option(TAILREMOTE_EMBED_WEB "Embed compressed web assets in the Linux host" ON)
+if(TAILREMOTE_EMBED_WEB)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  find_package(ZLIB REQUIRED)
+  set(TR_WEB_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../web")
+  file(GLOB_RECURSE TR_WEB_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false "${TR_WEB_ROOT}/*")
+  set(TR_WEB_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/tr_web_assets.generated.inc")
+  add_custom_command(OUTPUT "${TR_WEB_GENERATED}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed_web.py"
+      "${TR_WEB_ROOT}" "${TR_WEB_GENERATED}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed_web.py" ${TR_WEB_FILES}
+    COMMENT "Embedding compressed web assets" VERBATIM)
+  target_sources(tailremote PRIVATE src/host/tr_web_assets.c "${TR_WEB_GENERATED}")
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_EMBED_WEB=1)
+  target_link_libraries(tailremote PRIVATE ZLIB::ZLIB)
+endif()
+
 if(TAILREMOTE_ENABLE_X11 AND X11_FOUND)
   target_sources(tailremote PRIVATE src/capture/tr_capture_x11.c src/tr_input_x11.c)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_X11=1)
@@ -655,6 +672,12 @@ if(BUILD_TESTING)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    if(TAILREMOTE_EMBED_WEB)
+      add_test(NAME test_embedded_web
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_embedded_web.py"
+          $<TARGET_FILE:tailremote> "${TR_WEB_ROOT}")
+      set_tests_properties(test_embedded_web PROPERTIES TIMEOUT 30)
+    endif()
     add_test(
       NAME test_tailhttp_contract
       COMMAND ${Python3_EXECUTABLE}

@@ -11,7 +11,7 @@ extern "C" {
 typedef struct {
     uint16_t port;              /* HTTP listen port (0 = ephemeral, default 7442) */
     uint16_t https_port;        /* Tailscale serve HTTPS port (default 7443) */
-    const char *web_dir;        /* Path to static web/ assets */
+    const char *web_dir;        /* Explicit disk web assets override (NULL: compiled default) */
     bool headless;              /* Ensure a headless Hyprland output if no display exists */
     bool direct_mode;           /* Listen on 0.0.0.0 with session token auth instead of Tailscale Serve */
     const char *direct_token;   /* Optional pre-set Direct Network token (auto-generated if NULL) */

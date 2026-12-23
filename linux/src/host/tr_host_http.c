@@ -1,4 +1,7 @@
 #include "tr_host_internal.h"
+#ifdef TAILREMOTE_EMBED_WEB
+#include "tr_web_assets.h"
+#endif
 #include "tr_settings.h"
 #include "tr_tailscale_proxy_peer.h"
 
@@ -604,6 +607,23 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
+#ifdef TAILREMOTE_EMBED_WEB
+    if (!host->web_dir[0]) {
+        char *asset = NULL;
+        size_t len = 0;
+        int status = tr_web_asset_load(req->path, &asset, &len);
+        if (status == 200) {
+            tailhttp_send_bytes(conn, 200, tailhttp_mime_for_path(req->path), asset, len,
+                                "Cache-Control: no-cache\r\n");
+            free(asset);
+        } else {
+            tailhttp_send_error(conn, status, status == 403 ? "Forbidden" :
+                                status == 404 ? "Not found" : "Could not load web asset",
+                                NULL, false);
+        }
+        return;
+    }
+#endif
     tailhttp_serve_static(conn, host->web_dir, req->path);
 }
 

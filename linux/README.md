@@ -71,3 +71,5 @@ ctest --test-dir linux/build --output-on-failure
 To build native X11 support on Debian/Ubuntu, add `libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev` (on Arch: `libx11 libxext libxfixes libxrandr libxtst`). CMake detects these libraries automatically; use `-DTAILREMOTE_ENABLE_X11=OFF` to build Wayland only. Install `xvfb`, `xauth`, and `xclip` (Arch: `xorg-server-xvfb xorg-xauth xclip`) for the isolated tests.
 
 Run the normal CLI host from an existing authenticated X11 session, with its DISPLAY and XAUTHORITY available. If required, select it explicitly with `TAILREMOTE_BACKEND=x11`; use `TAILREMOTE_BACKEND=wayland` to override auto-detection. No root or privileged helper is required. Keep existing host authentication and restrict network exposure.
+
+Web resources are compressed and embedded in the executable by default (requires Python 3 and zlib development headers: `zlib1g-dev` on Debian/Ubuntu or `zlib` on Arch). No adjacent web directory is needed. Pass `--web-dir /path/to/web` to use development resources instead, or configure with `-DTAILREMOTE_EMBED_WEB=OFF` for a disk-only build.

@@ -479,9 +479,12 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
 
     if (cfg->web_dir && cfg->web_dir[0]) {
         snprintf(host->web_dir, sizeof(host->web_dir), "%s", cfg->web_dir);
-    } else {
+    }
+#ifndef TAILREMOTE_EMBED_WEB
+    else {
         snprintf(host->web_dir, sizeof(host->web_dir), "web");
     }
+#endif
 
     if (gethostname(host->hostname, sizeof(host->hostname) - 1) != 0 || !host->hostname[0]) {
         snprintf(host->hostname, sizeof(host->hostname), "linux-host");

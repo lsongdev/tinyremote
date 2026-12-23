@@ -1,4 +1,7 @@
 #include "tr_host_internal.h"
+#ifdef TAILREMOTE_EMBED_WEB
+#include "tr_web_assets.h"
+#endif
 #include "capture/tr_portal_session.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
@@ -351,44 +354,64 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
     const char *base_hdrs = extra_headers ? extra_headers : "Cache-Control: no-store\r\n";
     snprintf(hdr_buf, sizeof(hdr_buf), "%s%s", base_hdrs, kFrameHeaders);
 
-    char idx_path[PATH_MAX];
-    snprintf(idx_path, sizeof(idx_path), "%s/index.html", host->web_dir);
-    if (!inline_status || strcmp(req->method, "GET") != 0) {
-        if (tailhttp_send_file(conn, idx_path, "text/html; charset=utf-8", hdr_buf) != 0) {
-            tailhttp_send_error(conn, 404, "Web UI index.html not found", NULL, false);
+    char *html = NULL;
+    size_t html_len = 0;
+#ifdef TAILREMOTE_EMBED_WEB
+    if (!host->web_dir[0]) {
+        int status = tr_web_asset_load("index.html", &html, &html_len);
+        if (status != 200) {
+            tailhttp_send_error(conn, status, "Could not load embedded index.html", NULL, false);
+            return;
         }
-        return;
-    }
+        if (!inline_status || strcmp(req->method, "GET") != 0) {
+            tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, html_len, hdr_buf);
+            free(html);
+            return;
+        }
+    } else
+#endif
+    {
+        char idx_path[PATH_MAX];
+        snprintf(idx_path, sizeof(idx_path), "%s/index.html", host->web_dir);
+        if (!inline_status || strcmp(req->method, "GET") != 0) {
+            if (tailhttp_send_file(conn, idx_path, "text/html; charset=utf-8", hdr_buf) != 0) {
+                tailhttp_send_error(conn, 404, "Web UI index.html not found", NULL, false);
+            }
+            return;
+        }
 
-    int fd = open(idx_path, O_RDONLY);
-    if (fd < 0) {
-        tailhttp_send_error(conn, 404, "Web UI index.html not found", NULL, false);
-        return;
-    }
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 512 * 1024) {
+        int fd = open(idx_path, O_RDONLY);
+        if (fd < 0) {
+            tailhttp_send_error(conn, 404, "Web UI index.html not found", NULL, false);
+            return;
+        }
+        struct stat st;
+        if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 512 * 1024) {
+            close(fd);
+            tailhttp_send_error(conn, 404, "Web UI index.html not found", NULL, false);
+            return;
+        }
+        html = (char *)malloc((size_t)st.st_size + 1);
+        if (!html) {
+            close(fd);
+            tailhttp_send_error(conn, 500, "Out of memory", NULL, false);
+            return;
+        }
+        ssize_t r = read(fd, html, (size_t)st.st_size);
         close(fd);
-        tailhttp_send_error(conn, 404, "Web UI index.html not found", NULL, false);
-        return;
+        if (r != st.st_size) {
+            free(html);
+            tailhttp_send_error(conn, 500, "Failed to read index.html", NULL, false);
+            return;
+        }
+        html[r] = '\0';
+        html_len = (size_t)r;
+
     }
-    char *html = (char *)malloc((size_t)st.st_size + 1);
-    if (!html) {
-        close(fd);
-        tailhttp_send_error(conn, 500, "Out of memory", NULL, false);
-        return;
-    }
-    ssize_t r = read(fd, html, (size_t)st.st_size);
-    close(fd);
-    if (r != st.st_size) {
-        free(html);
-        tailhttp_send_error(conn, 500, "Failed to read index.html", NULL, false);
-        return;
-    }
-    html[r] = '\0';
 
     char *script_pos = strstr(html, "<script");
     if (!script_pos) {
-        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r, hdr_buf);
+        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, html_len, hdr_buf);
         free(html);
         return;
     }
@@ -400,7 +423,7 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
     free(status_json);
 
     if (!safe_json) {
-        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r, hdr_buf);
+        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, html_len, hdr_buf);
         free(html);
         return;
     }
@@ -408,7 +431,7 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
     const char *prefix = "<script>window.__trInitialStatus=";
     const char *suffix = ";</script>";
     size_t head_len = (size_t)(script_pos - html);
-    size_t tail_len = (size_t)r - head_len;
+    size_t tail_len = html_len - head_len;
     size_t total = head_len + strlen(prefix) + safe_len + strlen(suffix) + tail_len;
     char *out = (char *)malloc(total + 1);
     if (out) {
@@ -422,7 +445,7 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
         tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", out, total, hdr_buf);
         free(out);
     } else {
-        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r, hdr_buf);
+        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, html_len, hdr_buf);
     }
     free(safe_json);
     free(html);

@@ -185,7 +185,7 @@ jobs:
       - name: Install Arch build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            cmake ninja pkgconf wayland wayland-protocols libpipewire libei libx11 libxext libxfixes libxrandr libxtst \
+            cmake ninja pkgconf wayland wayland-protocols libpipewire libei libx11 libxext libxfixes libxrandr libxtst zlib \
             xorg-server-xvfb xorg-xauth xclip \
             curl openssl bzip2 tar python x264 openh264
 
@@ -232,7 +232,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config \
             libwayland-dev wayland-protocols libpipewire-0.3-dev \
-            libssl-dev libsystemd-dev libei-dev libx264-dev libopenh264-7 \
+            libssl-dev zlib1g-dev libsystemd-dev libei-dev libx264-dev libopenh264-7 \
             libxkbcommon0 libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
             xvfb xauth xclip python3 dpkg-dev binutils
 

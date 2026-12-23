@@ -35,6 +35,7 @@ static void on_signal(int sig) {
     g_stop = 1;
 }
 
+#ifndef TAILREMOTE_EMBED_WEB
 static bool dir_has_index(const char *dir) {
     if (!dir || !dir[0]) return false;
     char p[PATH_MAX];
@@ -59,6 +60,7 @@ static void resolve_default_web_dir(char *out, size_t cap) {
     }
     snprintf(out, cap, "web");
 }
+#endif
 
 static void print_help(void) {
     printf(
@@ -78,7 +80,7 @@ static void print_help(void) {
         "Options for 'up':\n"
         "  --port <N>                  Local HTTP listen port (default: 7442)\n"
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
-        "  --web-dir <DIR>             Path to web/ static assets\n"
+        "  --web-dir <DIR>             Override web/ static assets\n"
         "  --headless                  Create a headless Hyprland output if no display exists\n"
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
@@ -508,9 +510,11 @@ static int cmd_up(int argc, char **argv) {
     cfg.port = 7442;
     cfg.https_port = TR_TS_DEFAULT_HTTPS_PORT;
 
+#ifndef TAILREMOTE_EMBED_WEB
     char default_web[PATH_MAX];
     resolve_default_web_dir(default_web, sizeof(default_web));
     cfg.web_dir = default_web;
+#endif
 
     for (int i = 0; i < argc; ++i) {
         if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {

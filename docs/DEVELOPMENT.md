@@ -78,3 +78,19 @@ On the viewer machine (Chrome + Node.js 22+):
 ```sh
 HEADED=1 node tests/e2e/viewer.mjs "$HOST_URL/display/virtual" --fixture
 ```
+
+### Standalone macOS host (foreground CLI)
+
+Build the separate host product with `macos/build.sh --host` (after building Mbed TLS). This target excludes the local GUI, updater, peer discovery, Tailscale orchestration, privileged input daemon and AppKit drag session; normal clipboard and keyboard/mouse operations still use approved native APIs (including system AppKit clipboard APIs, but no application UI). No App Bundle is required. The distribution embeds compressed browser assets in the executable; no external web directory is required. The original desktop build remains available separately.
+
+```sh
+# Create a high-entropy token once; store it securely (owner-only permissions).
+umask 077
+openssl rand -hex 32 > tailremote.token
+make
+build/tailremoted-darwin-arm64 --token-file tailremote.token
+```
+
+The default listener is loopback, port 7444. For an already configured trusted encrypted VPN, explicitly select that machine's private IPv4 address with `--listen ADDRESS`. Open `http://ADDRESS:7444` in the browser and enter the configured token. The host exchanges it for an opaque process-local session credential (24-hour maximum, invalidated on restart); the startup token is never used as a cookie. `HostAuthorizationPolicy` is the small boundary for future explicitly configured authorization providers; the only current provider checks the startup token. TCP carries the site and authenticated signaling; WebRTC still uses peer-to-peer UDP for media and control. Do not expose this HTTP service on untrusted networks. Use `--web-root web` only to override embedded assets during development. macOS Screen Recording and Accessibility permissions remain required. Interactive terminal startup requests missing system permissions locally; approve them in System Settings. For explicit permission setup run `build/tailremoted-darwin-arm64 permissions`, or `permissions --check` to inspect without prompting. Noninteractive startup and `--no-permission-prompt` only check permissions. Restart after granting if required. This mode does not install a privileged helper or a login item. Stop in the foreground with Ctrl-C.
+
+Loopback regression: `python3 tests/macos/standalone_host.py /path/to/TailRemote` (no screen capture or remote session is created).
