@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdio>
 #include <new>
+#include <string_view>
 #include <vector>
 
 namespace tv {
@@ -74,9 +75,21 @@ bool Loopback::start(PacketCallback onPacket) {
                 SetEvent(readyEvent);
             }
         };
+        HRESULT reportedHr = S_OK;
+        std::string_view reportedOp;
         auto checkAudio = [&](HRESULT hr, const char* op) -> bool {
             if (SUCCEEDED(hr)) return true;
-            std::fprintf(stderr, "WASAPI: %s\n", formatHr(hr, op).c_str());
+            // A headless VM may have no render endpoint. Report state changes,
+            // not every background retry; video and input remain available.
+            if (reportedHr != hr || reportedOp != op) {
+                reportedHr = hr;
+                reportedOp = op;
+                if (hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) && reportedOp == "Default speaker") {
+                    std::fprintf(stderr, "WASAPI: no default speaker; waiting for an audio device\n");
+                } else {
+                    std::fprintf(stderr, "WASAPI: %s\n", formatHr(hr, op).c_str());
+                }
+            }
             return false;
         };
         TailOpusEncoder* encoder = tailopus_create(48000, 2, 128000);
@@ -150,6 +163,8 @@ bool Loopback::start(PacketCallback onPacket) {
                                 200000, 0, &fmt, nullptr), "Initialize system audio") &&
                             trackAudio(audio->GetService(IID_PPV_ARGS(&capture)), "Loopback capture service") &&
                             trackAudio(audio->Start(), "Start system audio")) {
+                            reportedHr = S_OK;
+                            reportedOp = {};
                             signalReady(true);
                             pending.clear();
 
@@ -210,7 +225,11 @@ bool Loopback::start(PacketCallback onPacket) {
                     }
 
                     if (switched) continue;
-                    for (int i = 0; i < 10 && !stop.stop_requested(); ++i) {
+                    // A watcher wakes us promptly when the default changes. Keep
+                    // a slower fallback for drivers that miss notifications.
+                    const int retryTicks = watcherRegistered &&
+                        lastHr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ? 100 : 10;
+                    for (int i = 0; i < retryTicks && !stop.stop_requested(); ++i) {
                         if (i >= 1 && watcher && watcher->changed()) break;
                         Sleep(50);
                     }
