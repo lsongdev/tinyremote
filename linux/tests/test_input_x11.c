@@ -1,6 +1,7 @@
 /* Run only against a disposable X server (e.g. Xvfb), never the user's desktop. */
 #include "tr_input_x11.h"
 #include <X11/Xlib.h>
+#include <X11/extensions/Xrandr.h>
 #include <assert.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -41,15 +42,40 @@ int main(void) {
     XSync(d, False);
     tr_input_t *in = tr_input_create_for_display(NULL);
     assert(in);
-    tr_input_mouse_move(in, 0.5, 0.5);
-    tr_input_key(in, "KeyA", true, TR_MOD_SHIFT); /* physical KeyA */
-    tr_input_mouse_button(in, 0, true);
     /* Input is flushed on another Xlib connection. Poll observable state rather
        than assuming an overloaded X server processes the events within 30 ms. */
     char keys[32];
     Window rr, child;
     int rx = -1, ry = -1, wx, wy;
     unsigned mask = 0;
+    tr_input_mouse_move(in, 0.5, 0.5);
+    for (unsigned attempt = 0; attempt < 200; ++attempt) {
+        assert(XQueryPointer(d, root, &rr, &child, &rx, &ry, &wx, &wy, &mask));
+        if (rx == 320 && ry == 240) break;
+        usleep(10000);
+    }
+    if (rx != 320 || ry != 240) {
+        XWindowAttributes a;
+        assert(XGetWindowAttributes(d, root, &a));
+        int count = 0;
+        XRRMonitorInfo *monitors = XRRGetMonitors(d, root, True, &count);
+        fprintf(stderr, "X11 motion: pointer=%d,%d root=%dx%d monitors=%d\n", rx, ry, a.width, a.height, count);
+        for (int i = 0; monitors && i < count; ++i)
+            fprintf(stderr, "X11 monitor %d: origin=%d,%d size=%d,%d\n", i,
+                    monitors[i].x, monitors[i].y, monitors[i].width, monitors[i].height);
+        if (monitors) XRRFreeMonitors(monitors);
+    }
+    assert(rx == 320 && ry == 240);
+    tr_input_key(in, "KeyA", true, TR_MOD_SHIFT); /* physical KeyA */
+    for (unsigned attempt = 0; attempt < 200; ++attempt) {
+        XQueryKeymap(d, keys);
+        if ((keys[38 / 8] & (1 << (38 % 8))) && (keys[50 / 8] & (1 << (50 % 8)))) break;
+        usleep(10000);
+    }
+    assert(XQueryPointer(d, root, &rr, &child, &rx, &ry, &wx, &wy, &mask));
+    if (rx != 320 || ry != 240) fprintf(stderr, "X11 pointer changed after key: %d,%d\n", rx, ry);
+    assert(rx == 320 && ry == 240);
+    tr_input_mouse_button(in, 0, true);
     bool pressed = false;
     for (unsigned attempt = 0; attempt < 200; ++attempt) {
         XQueryKeymap(d, keys);
