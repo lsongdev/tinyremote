@@ -62,7 +62,7 @@ static void resolve_default_web_dir(char *out, size_t cap) {
 
 static void print_help(void) {
     printf(
-        "TailRemote %s (Linux / Omarchy native host)\n\n"
+        "TailRemote %s (Linux / X11 / Wayland native host)\n\n"
         "Usage:\n"
         "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
@@ -83,7 +83,8 @@ static void print_help(void) {
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
-        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
+        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n\n"
+        "Environment: TAILREMOTE_BACKEND=x11 or wayland overrides session detection.\n",
         TAILREMOTE_VERSION);
 }
 
@@ -287,10 +288,14 @@ static void print_local_diagnostics(void) {
     }
 
     const char *pw_state = probe_pipewire_state();
-    bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
-    const char *portal_state = tr_diag_probe_portal();
-    printf("Subsystems: pipewire=%s, portal=%s, wl-clipboard=%s\n",
-           pw_state, portal_state, has_wl_clip ? "ok" : "missing");
+    const bool x11 = tr_capture_is_x11();
+    bool has_clip = x11 ? has_executable_in_path("xclip") :
+        (has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste"));
+    printf("Desktop:    backend=%s, DISPLAY=%s\n", x11 ? "x11" : "wayland",
+           getenv("DISPLAY") ? getenv("DISPLAY") : "unset");
+    const char *portal_state = x11 ? "not used" : tr_diag_probe_portal();
+    printf("Subsystems: pipewire=%s, portal=%s, %s=%s\n",
+           pw_state, portal_state, x11 ? "xclip" : "wl-clipboard", has_clip ? "ok" : "missing");
     printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
 }
 
@@ -304,6 +309,7 @@ static void append_meta(char *buf, size_t cap, size_t *len, const char *part) {
 }
 
 static const char *detect_platform_tag(const tr_jv_t *status_root) {
+    if (tr_capture_is_x11()) return "linux/x11";
     if (status_root != NULL) {
         if (tr_jv_is_obj(tr_jv_get(status_root, "omarchy"))) {
             return "linux/omarchy";
@@ -654,7 +660,7 @@ static int cmd_panel(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (argc < 2) {
         const char *wl = getenv("WAYLAND_DISPLAY");
-        if (wl && wl[0] != '\0') {
+        if (!tr_capture_is_x11() && wl && wl[0] != '\0') {
             return cmd_panel(0, NULL);
         }
         return cmd_up(0, NULL);

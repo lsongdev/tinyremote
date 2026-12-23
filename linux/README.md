@@ -1,6 +1,6 @@
 # Linux host
 
-Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, hardware HEVC/H.264 encoding (NVENC, VA-API, and x264/OpenH264 software fallback), native Wayland Hub UI, clipboard sync (`wl-clipboard`), sleep inhibit, Wake-on-LAN, and in-app updates.
+Native C11 Wayland and X11 host with PipeWire audio, Wayland/portal capture and input, hardware HEVC/H.264 encoding (NVENC, VA-API, and x264/OpenH264 software fallback), native Wayland Hub UI, clipboard sync (`wl-clipboard`), sleep inhibit, Wake-on-LAN, and in-app updates.
 
 ## Install
 
@@ -32,7 +32,7 @@ These environments are actively tested on real x86_64 and ARM64 (`.deb`) setups 
 
 <sub>¹ GNOME virtual displays use `xdg-desktop-portal` with live Match Screen resize; requires a one-time local approval (remembered automatically) and an active unlocked session.</sub><br />
 <sub>² KDE virtual displays require Plasma 6.5+ (live Match Screen resize requires Plasma 6.8+) and a one-time local approval (remembered automatically).</sub><br />
-<sub>System audio uses PipeWire across all supported sessions. Display wake (DPMS) works on Hyprland and Sway; sleep inhibit works everywhere.</sub>
+<sub>System audio uses PipeWire across all supported sessions. Display wake (DPMS) works on Hyprland and Sway; sleep inhibit works on the listed Wayland sessions.</sub>
 
 ### Best-Effort
 
@@ -41,9 +41,12 @@ May work via standard Wayland protocols, without per-compositor guarantees:
 - Other Wayland compositors implementing `xdg-desktop-portal` (`ScreenCast` + `RemoteDesktop`) + PipeWire, or standard `wlroots` screencopy / virtual-pointer / virtual-keyboard protocols (e.g. Niri, River, COSMIC).
 - Other Linux distributions (e.g. Fedora, NixOS, openSUSE) built from source with CMake + Ninja.
 
+### Native X11 (experimental)
+
+Existing Xorg desktops now use XShm (with XGetImage fallback), XRandR and XFixes capture, and XTest keyboard/mouse injection. Clipboard sync uses optional `xclip`. Native Wayland remains the default in a Wayland session, even when Xwayland sets DISPLAY. X11 is exercised on isolated Xvfb fixtures; real desktops, GPU encoding, audio and end-to-end browser streaming still need validation. Virtual displays, native drag-and-drop, display wake, idle inhibition and composed-text injection are not implemented for X11.
+
 ### Not Supported
 
-- **X11 sessions** (Wayland only).
 - Legacy distributions without PipeWire and `xdg-desktop-portal`.
 
 ## Requesting New Distros or Compositors
@@ -64,3 +67,7 @@ Run the C contract test suite with:
 ```sh
 ctest --test-dir linux/build --output-on-failure
 ```
+
+To build native X11 support on Debian/Ubuntu, add `libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev` (on Arch: `libx11 libxext libxfixes libxrandr libxtst`). CMake detects these libraries automatically; use `-DTAILREMOTE_ENABLE_X11=OFF` to build Wayland only. Install `xvfb`, `xauth`, and `xclip` (Arch: `xorg-server-xvfb xorg-xauth xclip`) for the isolated tests.
+
+Run the normal CLI host from an existing authenticated X11 session, with its DISPLAY and XAUTHORITY available. If required, select it explicitly with `TAILREMOTE_BACKEND=x11`; use `TAILREMOTE_BACKEND=wayland` to override auto-detection. No root or privileged helper is required. Keep existing host authentication and restrict network exposure.

@@ -370,7 +370,8 @@ jobs:
       - name: Install Arch build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            cmake ninja pkgconf wayland wayland-protocols libpipewire libei wl-clipboard \
+            cmake ninja pkgconf wayland wayland-protocols libpipewire libei wl-clipboard libx11 libxext libxfixes libxrandr libxtst \
+            xorg-server-xvfb xorg-xauth xclip \
             curl openssl bzip2 tar zstd python nodejs npm x264
           npm install --prefix /opt/tailremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}"
           ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/@esbuild/linux-x64/bin/esbuild"
@@ -427,7 +428,8 @@ jobs:
             cmake ninja-build pkg-config \
             libwayland-dev wayland-protocols libpipewire-0.3-dev \
             libssl-dev libsystemd-dev libei-dev libx264-dev libopenh264-7 \
-            libxkbcommon0 python3 dpkg-dev binutils
+            libxkbcommon0 libx11-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            xvfb xauth xclip python3 dpkg-dev binutils
           ESBUILD_DIR="$RUNNER_TEMP/esbuild"
           npm install --prefix "$ESBUILD_DIR" --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}"
           ESBUILD_BIN="$ESBUILD_DIR/node_modules/@esbuild/${{ matrix.esbuild_pkg }}/bin/esbuild"

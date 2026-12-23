@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_portal_internal.h"
+#include "tr_capture.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -53,6 +54,7 @@ tr_capture_backend_t tr_capture_select_backend(bool has_wlr_screencopy, bool has
 }
 
 tr_capture_backend_t tr_capture_detect_backend(void) {
+    if (tr_capture_is_x11()) return TR_CAPTURE_BACKEND_NONE;
     struct wl_display *dpy = wl_display_connect(NULL);
     if (!dpy) {
         return TR_CAPTURE_BACKEND_NONE;

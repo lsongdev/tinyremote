@@ -3,6 +3,9 @@
 #endif
 
 #include "tr_capture_internal.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "tr_capture_x11.h"
+#endif
 #include "tr_json.h"
 #include "util/tr_hypr.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
@@ -24,6 +27,7 @@ static bool has_hyprland_sig(void) {
 }
 
 bool tr_capture_supports_virtual_display(void) {
+    if (tr_capture_is_x11()) return false;
     return has_hyprland_sig() || tr_capture_has_sway_sock();
 }
 
@@ -385,6 +389,13 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
     if (!out || max_out <= 0) {
         return -1;
     }
+    if (tr_capture_is_x11()) {
+#ifdef TAILREMOTE_HAS_X11
+        return tr_capture_x11_list_displays(out, max_out);
+#else
+        return -1;
+#endif
+    }
     if (has_hyprland_sig()) {
         int n = list_displays_hypr(out, max_out);
         if (n >= 0) {
@@ -420,6 +431,7 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap, bool *out_created) {
     if (out_created) *out_created = false;
+    if (tr_capture_is_x11()) return -1;
     if (width <= 0)  width = 1920;
     if (height <= 0) height = 1080;
     if (fps <= 0)    fps = 60;
@@ -512,6 +524,7 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
 }
 
 int tr_capture_remove_headless(const char *name) {
+    if (tr_capture_is_x11()) return -1;
     if (has_hyprland_sig()) {
         const char *target = (name && name[0]) ? name : "TAILREMOTE";
         const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
@@ -552,6 +565,7 @@ static bool json_has_dpms_off(const char *json, size_t json_len) {
 }
 
 void tr_capture_wake_dpms(void) {
+    if (tr_capture_is_x11()) return;
     if (!has_hyprland_sig()) {
         if (tr_capture_has_sway_sock()) {
             tr_capture_sway_wake_dpms();
@@ -625,6 +639,9 @@ static void tr_hypr_headless_cursor_hide_release_locked(tr_capture_t *cap) {
 }
 
 void tr_capture_release_cursor_hide(tr_capture_t *cap) {
+#ifdef TAILREMOTE_HAS_X11
+    if (cap && cap->use_x11) return;
+#endif
     if (!cap) {
         return;
     }
@@ -634,6 +651,9 @@ void tr_capture_release_cursor_hide(tr_capture_t *cap) {
 }
 
 void tr_capture_sync_cursor_hide(tr_capture_t *cap) {
+#ifdef TAILREMOTE_HAS_X11
+    if (cap && cap->use_x11) return;
+#endif
     if (!cap) {
         return;
     }

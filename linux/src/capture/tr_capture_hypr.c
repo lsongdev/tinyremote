@@ -3,6 +3,9 @@
 #endif
 
 #include "tr_capture_internal.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "tr_capture_x11.h"
+#endif
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -422,6 +425,9 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     if (display_id && display_id[0] != '\0') {
         snprintf(cap->display_id, sizeof(cap->display_id), "%s", display_id);
     }
+#ifdef TAILREMOTE_HAS_X11
+    cap->use_x11 = tr_capture_is_x11();
+#endif
     atomic_init(&cap->target_fps, target_fps > 0 ? target_fps : 60);
     cap->on_frame   = on_frame;
     cap->userdata   = userdata;
@@ -440,6 +446,23 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
 int tr_capture_start(tr_capture_t *cap) {
     if (!cap || cap->started) {
         return -1;
+    }
+    if (tr_capture_is_x11()) {
+#ifdef TAILREMOTE_HAS_X11
+        if (!cap->use_x11 || !tr_capture_x11_open(cap)) return -1;
+        atomic_store(&cap->stop_req, false);
+        atomic_store(&cap->active, true);
+        if (pthread_create(&cap->thread, NULL, tr_capture_x11_thread, cap) != 0) {
+            tr_capture_x11_close(cap);
+            atomic_store(&cap->active, false);
+            return -1;
+        }
+        cap->started = true;
+        return 0;
+#else
+        fprintf(stderr, "[capture] X11 support was not built; install X11 development libraries and rebuild\n");
+        return -1;
+#endif
     }
     tr_capture_wake_dpms();
     atomic_store(&cap->stop_req, false);

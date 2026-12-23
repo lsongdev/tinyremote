@@ -33,6 +33,10 @@ find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SYSTEMD QUIET IMPORTED_TARGET libsystemd)
 pkg_check_modules(LIBEI QUIET IMPORTED_TARGET libei-1.0>=1.1)
+option(TAILREMOTE_ENABLE_X11 "Build native X11 capture/input when X11 libraries are available" ON)
+if(TAILREMOTE_ENABLE_X11)
+  pkg_check_modules(X11 QUIET IMPORTED_TARGET x11 xext xfixes xrandr xtst)
+endif()
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -119,7 +123,33 @@ set(TR_WOL_SOURCES
   src/wol/tr_wol_relay.c
 )
 
+set(TR_CAPTURE_SOURCES
+  src/capture/tr_capture_hypr.c
+  src/capture/tr_capture_displays.c
+  src/capture/tr_capture_sway.c
+  src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_wayland_dmabuf.c
+  src/capture/tr_portal_session.c
+  src/capture/tr_portal_virtual.c
+  src/capture/tr_portal_monitor.c
+  src/capture/tr_portal_eis.c
+  src/capture/tr_portal_dbus_input.c
+  src/capture/tr_capture_pipewire.c
+  src/capture/tr_capture_pipewire_cursor.c
+)
+
+set(TR_INPUT_SOURCES
+  src/tr_input_wayland.c
+  src/tr_input_keyboard.c
+  src/input/tr_input_outputs.c
+  src/input/tr_input_portal.c
+  src/input/tr_input_xkb.c
+  src/input/tr_input_hypr.c
+  src/tr_clipboard_wayland.c
+)
+
 set(TR_LINUX_SOURCES
+  src/tr_desktop.c
   src/tr_json.c
   src/tr_proc.c
   src/util/tr_proc_spawn.c
@@ -142,18 +172,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
   src/host/tr_update.c
-  src/capture/tr_capture_hypr.c
-  src/capture/tr_capture_displays.c
-  src/capture/tr_capture_sway.c
-  src/capture/tr_capture_wayland.c
-  src/capture/tr_capture_wayland_dmabuf.c
-  src/capture/tr_portal_session.c
-  src/capture/tr_portal_virtual.c
-  src/capture/tr_portal_monitor.c
-  src/capture/tr_portal_eis.c
-  src/capture/tr_portal_dbus_input.c
-  src/capture/tr_capture_pipewire.c
-  src/capture/tr_capture_pipewire_cursor.c
+  ${TR_CAPTURE_SOURCES}
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -164,13 +183,7 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_sw_csc.c
   src/encoder/tr_encoder_sw.c
   src/encoder/tr_encoder.c
-  src/tr_input_wayland.c
-  src/tr_input_keyboard.c
-  src/input/tr_input_outputs.c
-  src/input/tr_input_portal.c
-  src/input/tr_input_xkb.c
-  src/input/tr_input_hypr.c
-  src/tr_clipboard_wayland.c
+  ${TR_INPUT_SOURCES}
   src/tr_wayland_dnd.c
   src/tr_wayland_dnd_protocol.c
   src/tr_drop_target_hypr.c
@@ -197,6 +210,14 @@ set(TR_LINUX_SOURCES
 )
 
 add_executable(tailremote ${TR_LINUX_SOURCES})
+if(TAILREMOTE_ENABLE_X11 AND X11_FOUND)
+  target_sources(tailremote PRIVATE src/capture/tr_capture_x11.c src/tr_input_x11.c)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_X11=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::X11)
+  message(STATUS "Native X11 support enabled")
+else()
+  message(STATUS "Native X11 support disabled; Wayland remains available")
+endif()
 target_include_directories(tailremote PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -250,6 +271,54 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  if(TAILREMOTE_ENABLE_X11 AND X11_FOUND)
+    # Exercise the actual public capture/input dispatch, not a second copy of the backend API.
+    add_executable(test_capture_x11
+      tests/test_capture_x11.c src/tr_desktop.c src/capture/tr_capture_x11.c
+      ${TR_CAPTURE_SOURCES} src/util/tr_hypr.c src/tr_proc.c src/util/tr_proc_spawn.c src/tr_json.c
+      src/tr_settings.c src/input/tr_input_xkb.c
+      ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+    add_executable(test_input_x11
+      tests/test_input_x11.c src/tr_desktop.c src/tr_input_x11.c
+      ${TR_INPUT_SOURCES} src/util/tr_hypr.c src/tr_proc.c src/util/tr_proc_spawn.c src/tr_json.c
+      ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+    foreach(target test_capture_x11 test_input_x11)
+      target_include_directories(${target} PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+      target_compile_definitions(${target} PRIVATE _GNU_SOURCE TAILREMOTE_HAS_X11=1)
+      target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -UNDEBUG
+        $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+      target_link_libraries(${target} PRIVATE PkgConfig::X11 PkgConfig::WAYLAND_CLIENT dl pthread m)
+    endforeach()
+    if(PIPEWIRE_FOUND)
+      target_compile_definitions(test_capture_x11 PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+      target_link_libraries(test_capture_x11 PRIVATE PkgConfig::PIPEWIRE)
+    endif()
+    if(SYSTEMD_FOUND)
+      target_compile_definitions(test_capture_x11 PRIVATE TAILREMOTE_HAS_SDBUS=1)
+      target_link_libraries(test_capture_x11 PRIVATE PkgConfig::SYSTEMD)
+    endif()
+    find_program(XVFB_RUN xvfb-run)
+    find_program(XAUTH xauth)
+    find_program(XCLIP xclip)
+    if(XVFB_RUN AND XAUTH)
+      foreach(depth 24 16)
+        add_test(NAME test_capture_x11_${depth} COMMAND ${XVFB_RUN} -a
+          -s "-screen 0 640x480x${depth}" ${CMAKE_COMMAND} -E env TAILREMOTE_TEST_X11=1
+          TAILREMOTE_BACKEND=x11 $<TARGET_FILE:test_capture_x11> --fixture)
+        set_tests_properties(test_capture_x11_${depth} PROPERTIES TIMEOUT 20)
+      endforeach()
+      add_test(NAME test_capture_x11_fallback COMMAND ${XVFB_RUN} -a
+        -s "-screen 0 640x480x24 -extension MIT-SHM" ${CMAKE_COMMAND} -E env TAILREMOTE_TEST_X11=1
+        TAILREMOTE_BACKEND=x11 $<TARGET_FILE:test_capture_x11> --fixture)
+      set_tests_properties(test_capture_x11_fallback PROPERTIES TIMEOUT 20)
+      if(XCLIP)
+        add_test(NAME test_input_x11 COMMAND ${XVFB_RUN} -a -s "-screen 0 640x480x24"
+          ${CMAKE_COMMAND} -E env TAILREMOTE_TEST_X11=1 TAILREMOTE_BACKEND=x11 $<TARGET_FILE:test_input_x11>)
+        set_tests_properties(test_input_x11 PROPERTIES TIMEOUT 20)
+      endif()
+    endif()
+  endif()
+
   add_executable(test_input_xkb
     tests/test_input_xkb.c
     src/input/tr_input_xkb.c
@@ -461,6 +530,7 @@ if(BUILD_TESTING)
   add_test(NAME test_transfer_sanitize COMMAND test_transfer_sanitize)
 
   add_executable(test_portal_pipewire
+    src/tr_desktop.c
     tests/test_portal_pipewire.c
     src/capture/tr_portal_session.c
     src/capture/tr_portal_virtual.c
@@ -595,7 +665,7 @@ if(BUILD_TESTING)
 endif()
 
 if(LIBEI_FOUND AND SYSTEMD_FOUND)
-  foreach(target tailremote test_portal_pipewire)
+  foreach(target tailremote test_portal_pipewire test_capture_x11)
     if(TARGET ${target})
       target_compile_definitions(${target} PRIVATE TAILREMOTE_HAS_LIBEI=1)
       target_link_libraries(${target} PRIVATE PkgConfig::LIBEI)

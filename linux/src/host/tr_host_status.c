@@ -59,7 +59,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     bool hevc = tr_encoder_supports_hevc();
     bool cap_vdisp = tr_capture_supports_virtual_display();
     bool cap_modes = cap_vdisp;
-    if (!cap_vdisp && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+    if (!tr_capture_is_x11() && !cap_vdisp && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
         tr_portal_vdisp_caps_t pcaps = tr_portal_detect_vdisp_caps();
         cap_vdisp = pcaps.virtual_displays;
         cap_modes = pcaps.display_modes;

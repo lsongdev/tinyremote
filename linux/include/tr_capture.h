@@ -60,6 +60,10 @@ typedef void (*tr_frame_cb)(const tr_frame_t *frame, void *userdata);
 typedef struct tr_capture tr_capture_t;
 struct tr_portal_session;
 
+/* True for a native X11 session; explicit overrides are TAILREMOTE_BACKEND=x11/wayland.
+ * This identifies the requested session even in a build without X11 support. */
+bool tr_capture_is_x11(void);
+
 /* Return true when the active compositor supports headless virtual displays. */
 bool tr_capture_supports_virtual_display(void);
 

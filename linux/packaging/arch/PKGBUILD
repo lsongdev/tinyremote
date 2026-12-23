@@ -1,14 +1,15 @@
 pkgname=tailremote
 pkgver=2.0.0
 pkgrel=1
-pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
+pkgdesc="Pure-C11 remote desktop host for Wayland and X11 over Tailscale"
 arch=('x86_64' 'aarch64')
 url="https://github.com/LewisOrton/tailremote"
 license=('AGPL-3.0-only')
-depends=('wayland' 'libpipewire' 'libei' 'wl-clipboard' 'curl' 'openssl')
+depends=('wayland' 'libpipewire' 'libei' 'wl-clipboard' 'curl' 'openssl' 'libx11' 'libxext' 'libxfixes' 'libxrandr' 'libxtst')
 makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'wayland-protocols' 'python' 'nodejs')
-checkdepends=('x264')
+checkdepends=('x264' 'xorg-server-xvfb' 'xorg-xauth' 'xclip')
 optdepends=(
+    'xclip: X11 clipboard synchronization'
     'hyprland: Wayland desktop capture and input integration'
     'libnotify: desktop notifications via notify-send'
     'waybar: Omarchy status bar module'

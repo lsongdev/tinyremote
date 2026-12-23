@@ -98,6 +98,10 @@ struct tr_capture {
     atomic_bool  show_cursor;
     atomic_bool  cursor_dirty;
     atomic_bool  dmabuf_disabled;
+#ifdef TAILREMOTE_HAS_X11
+    bool use_x11;
+    void *x11; /* Owned by the capture thread after start. */
+#endif
     int          wake_fd;
 
     /* Wayland objects (capture thread only) */

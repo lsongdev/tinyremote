@@ -1,6 +1,9 @@
 #pragma once
 
 #include "tr_input.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "tr_input_x11.h"
+#endif
 #include "input/tr_input_hypr.h"
 #include "input/tr_input_portal.h"
 #include "input/tr_input_xkb.h"
@@ -61,6 +64,9 @@ typedef struct tr_input_output {
 } tr_input_output_t;
 
 struct tr_input {
+#ifdef TAILREMOTE_HAS_X11
+    tr_input_x11_t *x11;
+#endif
     pthread_mutex_t lock;
 
     struct wl_display *display;

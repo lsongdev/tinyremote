@@ -157,12 +157,15 @@ if [[ -n "$SHLIBS_DEPENDS" ]]; then
     DEPENDS="${SHLIBS_DEPENDS}, ${DLOPEN_DEPENDS}"
 else
     DEPENDS="libc6, libssl3t64 | libssl3, libwayland-client0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libsystemd0, libei1, ${DLOPEN_DEPENDS}"
+    if readelf -d "${STAGE_DIR}/usr/bin/tailremote" | grep -q 'libX11.so'; then
+        DEPENDS+=", libx11-6, libxext6, libxfixes3, libxrandr2, libxtst6"
+    fi
 fi
 
 if [[ "$ARCH" == "amd64" ]]; then
-    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, intel-media-va-driver, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal, wl-clipboard"
+    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, intel-media-va-driver, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal, wl-clipboard, xclip"
 else
-    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal, wl-clipboard"
+    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal, wl-clipboard, xclip"
 fi
 
 install -dm755 "${STAGE_DIR}/DEBIAN"
@@ -178,8 +181,8 @@ Installed-Size: ${INSTALLED_SIZE}
 Depends: ${DEPENDS}
 Recommends: ${RECOMMENDS}
 Suggests: tailscale, libnotify-bin
-Description: Native Wayland remote desktop host over Tailscale
- Pure-C11 remote desktop host for Wayland (GNOME, KDE, Hyprland, Sway, Omarchy)
+Description: Native Wayland and X11 remote desktop host over Tailscale
+ Pure-C11 remote desktop host for X11 and Wayland (GNOME, KDE, Hyprland, Sway, Omarchy)
  with hardware-accelerated video encoding and WebRTC streaming.
 EOF
 chmod 0644 "${STAGE_DIR}/DEBIAN/control"
