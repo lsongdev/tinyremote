@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct {
+    const char *listen_addr;    /* Standalone explicit IPv4 binding */
     uint16_t port;              /* HTTP listen port (0 = ephemeral, default 7442) */
     uint16_t https_port;        /* Tailscale serve HTTPS port (default 7443) */
     const char *web_dir;        /* Explicit disk web assets override (NULL: compiled default) */

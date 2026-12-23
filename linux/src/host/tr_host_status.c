@@ -36,6 +36,7 @@ void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d) {
     tr_jb_obj_end(jb);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static void write_update_json(tr_jb_t *jb, const tr_update_info_t *upd) {
     tr_jb_obj_begin(jb);
     tr_jb_kv_str(jb, "current", TAILREMOTE_VERSION);
@@ -53,6 +54,7 @@ static void write_update_json(tr_jb_t *jb, const tr_update_info_t *upd) {
     tr_jb_obj_end(jb);
 }
 
+#endif
 static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req, size_t *out_len) {
     tr_display_t displays[TR_MAX_DISPLAYS];
     int disp_count = tr_capture_list_displays(displays, TR_MAX_DISPLAYS);
@@ -79,7 +81,11 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "language", "en");
     tr_jb_kv_str(&jb, "url", host->url);
     tr_jb_kv_bool(&jb, "screenRecording", disp_count > 0);
+#ifdef TAILREMOTE_HOST_ONLY
+    tr_jb_kv_bool(&jb, "accessibility", host->input != NULL);
+#else
     tr_jb_kv_bool(&jb, "accessibility", true);
+#endif
 
     tr_jb_kv_arr_begin(&jb, "codecs");
     if (hevc) tr_jb_str(&jb, "H265");
@@ -134,12 +140,14 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
         if (backend[0]) tr_jb_kv_str(&jb, "encoder", backend);
         tr_jb_kv_str(&jb, "capture", atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm");
+#ifndef TAILREMOTE_HOST_ONLY
         if (!s->direct) {
             char npath[96] = {0};
             if (tr_tailscale_peer_network_path(&host->ts, s->owner, npath, sizeof(npath))) {
                 tr_jb_kv_str(&jb, "networkPath", npath);
             }
         }
+#endif
         tr_jb_obj_end(&jb);
     }
     tr_jb_arr_end(&jb);
@@ -148,6 +156,9 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_str(&jb, "lastSessionError", host->last_session_error);
     }
 
+#ifdef TAILREMOTE_HOST_ONLY
+    pthread_mutex_unlock(&host->mu);
+#else
     tr_jb_key(&jb, "update");
     write_update_json(&jb, &host->update);
 
@@ -272,6 +283,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         }
     }
 
+#endif
     tr_jb_obj_end(&jb);
     return tr_jb_take(&jb, out_len);
 }
@@ -285,6 +297,7 @@ void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
     free(json);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 #define TR_UPDATE_LAUNCH_COOLDOWN_MS 15000ULL
 
 void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn) {
@@ -345,6 +358,7 @@ void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn) {
     free(json);
 }
 
+#endif
 void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
                                bool is_direct_req, bool inline_status, const char *extra_headers) {
     static const char kFrameHeaders[] =
@@ -451,6 +465,7 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
     free(html);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,
                            const tailhttp_req_t *req, bool is_direct_req) {
     char caller[64];
@@ -656,3 +671,5 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
     tailhttp_send_json(conn, 200, json, jlen, NULL);
     free(json);
 }
+
+#endif

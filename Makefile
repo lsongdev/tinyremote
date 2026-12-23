@@ -28,9 +28,9 @@ macos:
 
 linux:
 	cmake -S linux -B $(LINUX_BUILD) -DCMAKE_BUILD_TYPE=Release -DTAILREMOTE_EMBED_WEB=ON $(CMAKE_ARGS)
-	cmake --build $(LINUX_BUILD) --target tailremote --parallel
+	cmake --build $(LINUX_BUILD) --target tailremoted --parallel
 	mkdir -p $(OUT)
-	@set -e; tmp=$$(mktemp $(OUT)/.tailremoted-linux-$(ARCH).XXXXXX); trap 'rm -f "$$tmp"' EXIT; cp $(LINUX_BUILD)/tailremote "$$tmp"; chmod 755 "$$tmp"; mv -f "$$tmp" $(OUT)/tailremoted-linux-$(ARCH)
+	@set -e; tmp=$$(mktemp $(OUT)/.tailremoted-linux-$(ARCH).XXXXXX); trap 'rm -f "$$tmp"' EXIT; cp $(LINUX_BUILD)/tailremoted "$$tmp"; chmod 755 "$$tmp"; mv -f "$$tmp" $(OUT)/tailremoted-linux-$(ARCH)
 	cp LICENSE THIRD_PARTY_LICENSES.md $(OUT)/
 	@echo 'Built $(OUT)/tailremoted-linux-$(ARCH)'
 

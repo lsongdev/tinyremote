@@ -62,8 +62,10 @@ uint64_t tr_host_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static const char TR_CROCKFORD_ALPHABET[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 #define TR_SHORT_DIRECT_TOKEN_LEN 6
+#endif
 
 static int read_csprng_bytes(uint8_t *buf, size_t len) {
     size_t got = 0;
@@ -96,6 +98,7 @@ static int read_csprng_bytes(uint8_t *buf, size_t len) {
     return 0;
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 int tr_host_generate_direct_token(char *out, size_t cap) {
     if (!out || cap < TR_SHORT_DIRECT_TOKEN_LEN + 1) {
         if (out && cap > 0) memset(out, 0, cap);
@@ -153,6 +156,8 @@ void tr_host_format_direct_share_url(const char *ip, uint16_t port, const char *
     }
 }
 
+#endif
+
 bool tr_host_generate_random_hex(char *out, size_t nbytes) {
     if (!out || nbytes == 0 || nbytes > 32) {
         if (out) out[0] = '\0';
@@ -192,12 +197,14 @@ void tr_host_refresh_idle_inhibit_locked(tr_host_t *host) {
 
 void tr_host_sync_sleep_inhibit(tr_host_t *host) {
     if (!host) return;
+#ifndef TAILREMOTE_HOST_ONLY
     pthread_mutex_lock(&host->sleep_inhibit_mu);
     pthread_mutex_lock(&host->mu);
     bool any_connected = host_any_session_connected_locked(host);
     pthread_mutex_unlock(&host->mu);
     tr_sleep_inhibit_set(&host->sleep_inhibit, any_connected);
     pthread_mutex_unlock(&host->sleep_inhibit_mu);
+#endif
 }
 
 bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s) {
@@ -276,6 +283,7 @@ void tr_host_reap_stale_sessions(tr_host_t *host) {
     }
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
     if (!host || host->cfg.direct_mode) return false;
 
@@ -369,6 +377,8 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
     return true;
 }
 
+#endif
+
 static void cleanup_idle_virtual_display(tr_host_t *host) {
     if (!host) return;
     char vdisp[64] = {0};
@@ -386,6 +396,7 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
     pthread_mutex_unlock(&host->vdisp_mu);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
     tr_update_info_t info;
     if (!tr_update_fetch(TAILREMOTE_VERSION, &host->update_stop, &info)) {
@@ -415,8 +426,11 @@ static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
     return now + 6ULL * 3600ULL * 1000ULL;
 }
 
+#endif
+
 static void *reaper_thread_main(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
+#ifndef TAILREMOTE_HOST_ONLY
     uint64_t start_ms = tr_host_now_ms();
     uint64_t last_ts_check_ms = start_ms;
     const char *upd_env = getenv("TAILREMOTE_UPDATE_URL");
@@ -431,6 +445,7 @@ static void *reaper_thread_main(void *arg) {
     }
     pthread_mutex_unlock(&host->mu);
 
+#endif
     pthread_mutex_lock(&host->reaper_mu);
     while (!host->reaper_stop) {
         pthread_mutex_unlock(&host->reaper_mu);
@@ -442,15 +457,20 @@ static void *reaper_thread_main(void *arg) {
 
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
+#ifdef TAILREMOTE_HOST_ONLY
+        ts.tv_sec += idle_pending ? 1 : 5;
+#else
         uint64_t cur_ms = tr_host_now_ms();
         bool update_soon = (next_update_check_ms <= cur_ms + 2000ULL);
         ts.tv_sec += (idle_pending || update_soon) ? 1 : (ts_needs_recovery ? 4 : 5);
+#endif
         pthread_cond_timedwait(&host->reaper_cv, &host->reaper_mu, &ts);
         if (host->reaper_stop) break;
         pthread_mutex_unlock(&host->reaper_mu);
 
         tr_host_reap_stale_sessions(host);
         cleanup_idle_virtual_display(host);
+#ifndef TAILREMOTE_HOST_ONLY
         uint64_t now = tr_host_now_ms();
         bool periodic_check = (now >= last_ts_check_ms && (now - last_ts_check_ms) >= 30000ULL);
         if (ts_needs_recovery || periodic_check) {
@@ -462,6 +482,7 @@ static void *reaper_thread_main(void *arg) {
             next_update_check_ms = run_update_check(host, tr_host_now_ms());
         }
 
+#endif
         pthread_mutex_lock(&host->reaper_mu);
     }
     pthread_mutex_unlock(&host->reaper_mu);
@@ -474,8 +495,18 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     if (!host) return NULL;
 
     host->cfg = *cfg;
+#ifdef TAILREMOTE_HOST_ONLY
+    host->cfg.direct_mode = true;
+    if (!cfg->direct_token || !cfg->listen_addr) { free(host); return NULL; }
+    snprintf(host->direct_token, sizeof(host->direct_token), "%s", cfg->direct_token);
+    snprintf(host->bind_addr, sizeof(host->bind_addr), "%s", cfg->listen_addr);
+    host->cfg.direct_token = NULL;
+    host->cfg.listen_addr = host->bind_addr;
+    if (host->cfg.port == 0) host->cfg.port = 7444;
+#else
     if (host->cfg.https_port == 0) host->cfg.https_port = TR_TS_DEFAULT_HTTPS_PORT;
     if (host->cfg.port == 0) host->cfg.port = 7442;
+#endif
 
     if (cfg->web_dir && cfg->web_dir[0]) {
         snprintf(host->web_dir, sizeof(host->web_dir), "%s", cfg->web_dir);
@@ -491,6 +522,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     }
     host->device_type = detect_device_type();
 
+#ifndef TAILREMOTE_HOST_ONLY
     host->direct_port = TR_DIRECT_DEFAULT_PORT;
     if (!cfg->direct_mode) {
         tr_direct_settings_t ds;
@@ -512,6 +544,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
         }
     }
 
+#endif
     pthread_mutex_init(&host->mu, NULL);
     pthread_mutex_init(&host->direct_ctrl_mu, NULL);
     pthread_mutex_init(&host->vdisp_mu, NULL);
@@ -522,10 +555,14 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     pthread_condattr_setclock(&cv_attr, CLOCK_MONOTONIC);
     pthread_cond_init(&host->reaper_cv, &cv_attr);
     pthread_condattr_destroy(&cv_attr);
+#ifndef TAILREMOTE_HOST_ONLY
     tr_sleep_inhibit_init(&host->sleep_inhibit);
+#endif
     host->transfer = tr_transfer_create();
     host->input = tr_input_create();
+#ifndef TAILREMOTE_HOST_ONLY
     tr_omarchy_read_theme(&host->omarchy);
+#endif
     return host;
 }
 
@@ -536,6 +573,11 @@ int tr_host_start(tr_host_t *host) {
     host->stopping = false;
     pthread_mutex_unlock(&host->mu);
 
+#ifdef TAILREMOTE_HOST_ONLY
+    snprintf(host->url, sizeof(host->url), "http://%s:%u", host->bind_addr,
+             (unsigned)host->cfg.port);
+    if (tr_host_start_http(host) != 0) return -1;
+#else
     if (!host->cfg.direct_mode) {
         if (!tr_host_generate_random_hex(host->local_key, TR_LOCAL_KEY_BYTES) ||
             !tr_settings_write_local_key(host->local_key)) {
@@ -615,15 +657,21 @@ int tr_host_start(tr_host_t *host) {
 
     tr_host_sync_direct_mdns(host);
 
+#endif
     host->reaper_stop = false;
     atomic_store(&host->update_stop, false);
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
         host->reaper_started = true;
     }
+#ifdef TAILREMOTE_HOST_ONLY
+    else return -1;
+#endif
 
+#ifndef TAILREMOTE_HOST_ONLY
     char note[384];
     snprintf(note, sizeof(note), "Listening at %s", host->url);
     tr_omarchy_notify("TailRemote ready", note);
+#endif
     return 0;
 }
 
@@ -647,6 +695,7 @@ void tr_host_stop(tr_host_t *host) {
         tailhttp_destroy(host->http);
         host->http = NULL;
     }
+#ifndef TAILREMOTE_HOST_ONLY
     if (host->local_key_written) {
         tr_settings_remove_local_key(host->local_key);
         host->local_key_written = false;
@@ -663,6 +712,9 @@ void tr_host_stop(tr_host_t *host) {
         host->serve_started = false;
         host->serve_owned = false;
     }
+#else
+    memset(host->auth_sessions, 0, sizeof(host->auth_sessions));
+#endif
     tr_session_t *to_close[TR_MAX_SESSIONS];
     int close_count = 0;
     pthread_mutex_lock(&host->mu);
@@ -698,6 +750,9 @@ void tr_host_destroy(tr_host_t *host) {
     pthread_mutex_destroy(&host->vdisp_mu);
     pthread_mutex_destroy(&host->direct_ctrl_mu);
     pthread_mutex_destroy(&host->mu);
+#ifdef TAILREMOTE_HOST_ONLY
+    explicit_bzero(host->direct_token, sizeof(host->direct_token));
+#endif
     free(host);
 }
 
@@ -709,6 +764,7 @@ const char *tr_host_url(const tr_host_t *host) {
     return host ? host->url : "";
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static void pick_primary_lan_ip(char *out, size_t cap) {
     out[0] = '\0';
     tr_lan_iface_t lans[16];
@@ -777,3 +833,5 @@ void tr_host_sync_direct_mdns(tr_host_t *host) {
 const char *tr_host_direct_token(const tr_host_t *host) {
     return host ? host->direct_token : "";
 }
+
+#endif

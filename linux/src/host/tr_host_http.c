@@ -13,6 +13,7 @@
 #define TR_AUTH_MAX_FAILS            5
 #define TR_AUTH_WINDOW_MS            60000ULL
 
+#ifndef TAILREMOTE_HOST_ONLY
 static bool is_loopback_ip(const char *ip) {
     return ip && (strcmp(ip, "127.0.0.1") == 0 || strcmp(ip, "::1") == 0);
 }
@@ -30,17 +31,25 @@ static bool extract_xff_last_ip(const tailhttp_req_t *req, char *out, size_t cap
     return out[0] != '\0';
 }
 
+#endif
+
 void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
                            char *out, size_t cap) {
+#ifdef TAILREMOTE_HOST_ONLY
+    (void)host; (void)is_direct_req;
+#else
     if (!is_direct_req && !host->cfg.direct_mode) {
-        if (extract_xff_last_ip(req, out, cap)) {
-            return;
-        }
+        if (extract_xff_last_ip(req, out, cap)) return;
     }
+#endif
     snprintf(out, cap, "%s", req->peer_ip);
 }
 
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req) {
+#ifdef TAILREMOTE_HOST_ONLY
+    (void)host; (void)req; (void)is_direct_req;
+    return false;
+#else
     if (!host || !req || is_direct_req || host->cfg.direct_mode) return false;
     if (!is_loopback_ip(req->peer_ip)) return false;
     if (tailhttp_header(req, "X-Forwarded-For") != NULL) return false;
@@ -53,8 +62,10 @@ bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, 
     const char *local_hdr = tailhttp_header(req, TR_LOCAL_KEY_HEADER);
     if (!local_hdr || !local_hdr[0] || !host->local_key[0]) return false;
     return tailhttp_const_time_eq(local_hdr, host->local_key);
+#endif
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static bool is_tailnet_ip(const char *ip) {
     if (!ip || !ip[0]) return false;
     struct in_addr v4;
@@ -70,6 +81,8 @@ static bool is_tailnet_ip(const char *ip) {
     }
     return false;
 }
+
+#endif
 
 static int auth_rate_limit_retry_after(tr_host_t *host, const char *ip) {
     uint64_t now = tr_host_now_ms();
@@ -148,15 +161,19 @@ static void auth_clear_failures(tr_host_t *host, const char *ip) {
     pthread_mutex_unlock(&host->mu);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static void auth_clear_all_failures_locked(tr_host_t *host) {
     memset(host->auth_fails, 0, sizeof(host->auth_fails));
 }
+
+#endif
 
 static bool host_is_streaming(const tailhttp_req_t *req, void *userdata) {
     (void)userdata;
     return strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/files/upload") == 0;
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
 
 tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port) {
@@ -322,8 +339,123 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
     free(json);
 }
 
+#endif
+
+#ifdef TAILREMOTE_HOST_ONLY
+#define TR_SESSION_TTL_MS (24ULL * 60ULL * 60ULL * 1000ULL)
+
+static bool standalone_has_cookie(tr_host_t *host, const tailhttp_req_t *req) {
+    char cookie[128] = {0};
+    if (!tailhttp_cookie(req, "tr_auth", cookie, sizeof(cookie)) || strlen(cookie) != 64)
+        return false;
+    uint64_t now = tr_host_now_ms();
+    bool found = false;
+    pthread_mutex_lock(&host->mu);
+    for (size_t i = 0; i < sizeof(host->auth_sessions)/sizeof(host->auth_sessions[0]); ++i) {
+        if (host->auth_sessions[i].expires_ms <= now) {
+            host->auth_sessions[i].value[0] = '\0';
+            continue;
+        }
+        if (tailhttp_const_time_eq(cookie, host->auth_sessions[i].value)) found = true;
+    }
+    pthread_mutex_unlock(&host->mu);
+    return found;
+}
+
+static bool standalone_issue_cookie(tr_host_t *host, char value[65]) {
+    if (!tr_host_generate_random_hex(value, 32)) return false;
+    uint64_t now = tr_host_now_ms();
+    size_t slot = 0;
+    pthread_mutex_lock(&host->mu);
+    for (size_t i = 0; i < sizeof(host->auth_sessions)/sizeof(host->auth_sessions[0]); ++i) {
+        if (host->auth_sessions[i].expires_ms > now &&
+            tailhttp_const_time_eq(host->auth_sessions[i].value, value)) {
+            pthread_mutex_unlock(&host->mu);
+            return false;
+        }
+        if (host->auth_sessions[i].expires_ms < host->auth_sessions[slot].expires_ms)
+            slot = i;
+    }
+    memcpy(host->auth_sessions[slot].value, value, 65);
+    host->auth_sessions[slot].expires_ms = now + TR_SESSION_TTL_MS;
+    pthread_mutex_unlock(&host->mu);
+    return true;
+}
+
+static void standalone_auth(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    int retry_after = auth_rate_limit_retry_after(host, req->peer_ip);
+    if (retry_after > 0) { auth_send_rate_limited(conn, retry_after, false); return; }
+    tr_jv_t *body = req->body_len <= 2048 ? tr_json_parse(req->body ? req->body : "", req->body_len) : NULL;
+    const char *candidate = tr_jv_str(tr_jv_get(body, "token"), "");
+    bool valid = strlen(candidate) >= 32 && strlen(candidate) <= 256 &&
+                 tailhttp_const_time_eq(candidate, host->direct_token);
+    tr_json_free(body);
+    if (!valid) {
+        auth_record_failure(host, req->peer_ip);
+        tailhttp_send_error(conn, 401, "Invalid access token.", NULL, true);
+        return;
+    }
+    char value[65];
+    if (!standalone_issue_cookie(host, value)) {
+        tailhttp_send_error(conn, 500, "Could not create session.", NULL, false);
+        return;
+    }
+    auth_clear_failures(host, req->peer_ip);
+    char headers[256];
+    snprintf(headers, sizeof(headers),
+        "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+        "Set-Cookie: tr_auth=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400\r\n", value);
+    tailhttp_send_json(conn, 200, "{}", 2, headers);
+}
+#endif
+
 static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
                                 const tailhttp_req_t *req, bool is_direct_req) {
+#ifdef TAILREMOTE_HOST_ONLY
+    uint64_t direct_auth_gen = 0;
+    bool clear_stale_cookie = false;
+    bool direct_cookie_auth = false;
+    const char *host_hdr = tailhttp_header(req, "Host");
+    const char *origin = tailhttp_header(req, "Origin");
+    char expected_host[64], expected_origin[80];
+    snprintf(expected_host, sizeof(expected_host), "%s:%u", host->bind_addr, (unsigned)host->cfg.port);
+    snprintf(expected_origin, sizeof(expected_origin), "http://%s", expected_host);
+    if (!host_hdr || strcmp(host_hdr, expected_host) != 0 ||
+        tailhttp_header(req, "Tailscale-Funnel-Request")) {
+        tailhttp_send_error(conn, 403, "Unknown host.", NULL, false);
+        return;
+    }
+    bool read_only = strcmp(req->method, "GET") == 0 || strcmp(req->method, "HEAD") == 0;
+    if ((!read_only && (!origin || !origin[0])) ||
+        (origin && (!origin[0] || !tailhttp_origin_matches(origin, expected_origin)))) {
+        tailhttp_send_error(conn, 403, "Open this action from TailRemote.", NULL, false);
+        return;
+    }
+    char unused[1024];
+    if (strncmp(req->path, "/t/", 3) == 0 || strncmp(req->path, "/T/", 3) == 0 ||
+        tailhttp_query_param(req, "token", unused, sizeof(unused)) ||
+        strstr(req->query, "token=") != NULL) {
+        tailhttp_send_error(conn, 403, "URL authentication is not supported.", NULL, false);
+        return;
+    }
+    if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/auth") == 0) {
+        standalone_auth(host, conn, req);
+        return;
+    }
+    direct_cookie_auth = standalone_has_cookie(host, req);
+    if (strncmp(req->path, "/api/", 5) == 0 && !direct_cookie_auth) {
+        static const char unauth[] = "{\"error\":\"Authentication required.\",\"authRequired\":true}";
+        tailhttp_send_json(conn, 401, unauth, sizeof(unauth) - 1,
+                           "Cache-Control: no-store\r\n" TR_CLEAR_AUTH_COOKIE_HDR);
+        return;
+    }
+    if (strcmp(req->path, "/api/device") == 0 || strcmp(req->path, "/api/peers") == 0 ||
+        strcmp(req->path, "/api/wake") == 0 || strcmp(req->path, "/api/direct") == 0 ||
+        strncmp(req->path, "/api/update/", 12) == 0) {
+        tailhttp_send_error(conn, 403, "Not available in standalone mode.", NULL, false);
+        return;
+    }
+#else
     /* Reject public Tailscale Funnel requests */
     if (tailhttp_header(req, "Tailscale-Funnel-Request") != NULL) {
         tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
@@ -511,17 +643,22 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         }
     }
 
+#endif
+
     /* API Routes */
+#ifndef TAILREMOTE_HOST_ONLY
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/device") == 0) {
         tr_host_handle_device(host, conn, req, is_direct_req);
         return;
     }
 
+#endif
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/status") == 0) {
         tr_host_handle_status(host, conn, req, is_direct_req);
         return;
     }
 
+#ifndef TAILREMOTE_HOST_ONLY
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/peers") == 0) {
         if (is_direct_req) {
             tailhttp_send_error(conn, 403, "Tailnet access required.", NULL, false);
@@ -550,6 +687,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
+#endif
     if ((strcmp(req->method, "GET") == 0 || strcmp(req->method, "POST") == 0) &&
         strcmp(req->path, "/api/control-state") == 0) {
         tr_host_handle_control_state(host, conn, req, is_direct_req);
@@ -597,6 +735,12 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     /* SPA entry points & static web/ assets */
+#ifdef TAILREMOTE_HOST_ONLY
+    if (!read_only) {
+        tailhttp_send_error(conn, 405, "Method not allowed", NULL, false);
+        return;
+    }
+#endif
     if (strcmp(req->path, "/") == 0 || strcmp(req->path, "/index.html") == 0 ||
         strncmp(req->path, "/display/", 9) == 0) {
         bool allow_inline = !is_direct_req || direct_cookie_auth;
@@ -632,15 +776,21 @@ static void host_on_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, vo
     host_handle_request(host, conn, req, host->cfg.direct_mode);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
     tr_host_t *host = (tr_host_t *)userdata;
     host_handle_request(host, conn, req, true);
 }
 
+#endif
 int tr_host_start_http(tr_host_t *host) {
     tailhttp_config_t hcfg;
     memset(&hcfg, 0, sizeof(hcfg));
+#ifdef TAILREMOTE_HOST_ONLY
+    hcfg.bind_addr = host->bind_addr;
+#else
     hcfg.bind_addr = host->cfg.direct_mode ? "0.0.0.0" : "127.0.0.1";
+#endif
     hcfg.port = host->cfg.port;
     hcfg.on_request = host_on_request;
     hcfg.is_streaming = host_is_streaming;

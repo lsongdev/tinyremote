@@ -6,6 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
+#ifndef TAILREMOTE_HOST_ONLY
 static bool check_peer_reverse_control(const char *peer_dns, uint16_t https_port, bool switch_direction) {
     if (!peer_dns || !peer_dns[0]) return false;
     const tr_curl_api_t *curl = tr_curl_get();
@@ -63,6 +64,7 @@ static bool check_peer_reverse_control(const char *peer_dns, uint16_t https_port
     return viewing && !switch_direction;
 }
 
+#endif
 static void release_pending_offer_locked(tr_host_t *host, uint64_t offer_id,
                                          bool *out_invalidated, bool *out_replaced) {
     bool invalidated = false;
@@ -91,6 +93,7 @@ static void release_pending_offer(tr_host_t *host, uint64_t offer_id) {
     if (need_wake) tr_host_wake_reaper(host);
 }
 
+#ifndef TAILREMOTE_HOST_ONLY
 static bool is_desktop_peer_os(const char *os) {
     if (!os || !os[0]) return false;
     return strcasecmp(os, "macos") == 0 ||
@@ -98,6 +101,7 @@ static bool is_desktop_peer_os(const char *os) {
            strcasecmp(os, "linux") == 0;
 }
 
+#endif
 void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
                           bool is_direct_req, uint64_t offer_direct_gen) {
     if (!is_direct_req && !host->cfg.allow_local_offer && tr_host_is_local_request(host, req, is_direct_req)) {
@@ -134,7 +138,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     }
     bool want_audio = tr_jv_bool(tr_jv_get(body, "audio"), false);
     bool show_cursor = tr_jv_bool(tr_jv_get(body, "showCursor"), false);
+#ifndef TAILREMOTE_HOST_ONLY
     bool switch_direction = tr_jv_bool(tr_jv_get(body, "switchDirection"), false);
+#endif
     char client_id[65] = {0};
     const char *raw_cid = tr_jv_str(tr_jv_get(body, "clientId"), NULL);
     if (raw_cid) {
@@ -230,6 +236,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         return;
     }
 
+#ifndef TAILREMOTE_HOST_ONLY
     if (!is_direct_req && !host->cfg.direct_mode) {
         char peer_dns[256] = {0};
         uint16_t https_port = host->cfg.https_port;
@@ -257,6 +264,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         }
     }
 
+#endif
     /* Verify display exists */
     tr_display_t displays[TR_MAX_DISPLAYS];
     int dcount = tr_capture_list_displays(displays, TR_MAX_DISPLAYS);
@@ -278,6 +286,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     char ip_storage[8][64];
     const char *host_ips[8];
     size_t ip_count = 0;
+#ifdef TAILREMOTE_HOST_ONLY
+    snprintf(ip_storage[0], sizeof(ip_storage[0]), "%s", host->bind_addr);
+    host_ips[ip_count++] = ip_storage[0];
+#else
     char ts_ipv4[64] = {0};
     if (!is_direct_req) {
         pthread_mutex_lock(&host->mu);
@@ -300,6 +312,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
             ip_count = 1;
         }
     }
+
+#endif
 
     tr_session_t *s = (tr_session_t *)calloc(1, sizeof(*s));
     if (!s) {

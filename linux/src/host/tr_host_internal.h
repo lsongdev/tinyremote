@@ -17,6 +17,7 @@
 #include "tailrtc.h"
 
 #include <limits.h>
+#include <arpa/inet.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -93,7 +94,13 @@ struct tr_host {
     char web_dir[PATH_MAX];
     char hostname[128];
     const char *device_type;
+#ifdef TAILREMOTE_HOST_ONLY
+    char direct_token[257];
+    char bind_addr[INET_ADDRSTRLEN];
+    struct { char value[65]; uint64_t expires_ms; } auth_sessions[128];
+#else
     char direct_token[65];
+#endif
     char local_key[65];
     bool local_key_written;
     char url[320];

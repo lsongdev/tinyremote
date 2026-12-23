@@ -148,30 +148,24 @@ set(TR_INPUT_SOURCES
   src/tr_clipboard_wayland.c
 )
 
-set(TR_LINUX_SOURCES
+# The media host has no desktop panel, network discovery, update or Tailscale
+# orchestration sources. The legacy desktop executable extends this core.
+set(TR_HOST_SOURCES
   src/tr_desktop.c
   src/tr_json.c
   src/tr_proc.c
   src/util/tr_proc_spawn.c
-  src/util/tr_curl.c
-  src/util/tr_diag.c
   src/util/tr_hypr.c
   src/tr_settings.c
-  src/tr_tailscale.c
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
-  ${TR_WOL_SOURCES}
-  src/mdns/tr_mdns.c
   src/host/tr_host.c
   src/host/tr_host_http.c
-  src/host/tr_tailscale_proxy_peer.c
   src/host/tr_host_status.c
-  src/host/tr_host_peers.c
   src/host/tr_host_media.c
   src/host/tr_host_offer.c
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
-  src/host/tr_update.c
   ${TR_CAPTURE_SOURCES}
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
@@ -189,6 +183,19 @@ set(TR_LINUX_SOURCES
   src/tr_drop_target_hypr.c
   src/tr_drop_target_geometry.c
   src/tr_audio_pipewire.c
+  ${TR_WL_GENERATED_SRCS}
+  ${TR_WL_GENERATED_HDRS}
+)
+
+set(TR_DESKTOP_SOURCES
+  src/util/tr_curl.c
+  src/util/tr_diag.c
+  src/tr_tailscale.c
+  ${TR_WOL_SOURCES}
+  src/mdns/tr_mdns.c
+  src/host/tr_tailscale_proxy_peer.c
+  src/host/tr_host_peers.c
+  src/host/tr_update.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
@@ -205,11 +212,11 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_wayland.c
   "${TR_SHARED_DIR}/MiniQr.c"
   src/main.c
-  ${TR_WL_GENERATED_SRCS}
-  ${TR_WL_GENERATED_HDRS}
 )
+add_executable(tailremote ${TR_HOST_SOURCES} ${TR_DESKTOP_SOURCES})
+add_executable(tailremoted ${TR_HOST_SOURCES} src/standalone_main.c)
+target_compile_definitions(tailremoted PRIVATE TAILREMOTE_HOST_ONLY=1)
 
-add_executable(tailremote ${TR_LINUX_SOURCES})
 option(TAILREMOTE_EMBED_WEB "Embed compressed web assets in the Linux host" ON)
 if(TAILREMOTE_EMBED_WEB)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -222,69 +229,73 @@ if(TAILREMOTE_EMBED_WEB)
       "${TR_WEB_ROOT}" "${TR_WEB_GENERATED}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed_web.py" ${TR_WEB_FILES}
     COMMENT "Embedding compressed web assets" VERBATIM)
-  target_sources(tailremote PRIVATE src/host/tr_web_assets.c "${TR_WEB_GENERATED}")
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_EMBED_WEB=1)
-  target_link_libraries(tailremote PRIVATE ZLIB::ZLIB)
 endif()
 
-if(TAILREMOTE_ENABLE_X11 AND X11_FOUND)
-  target_sources(tailremote PRIVATE src/capture/tr_capture_x11.c src/tr_input_x11.c)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_X11=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::X11)
-  message(STATUS "Native X11 support enabled")
-else()
-  message(STATUS "Native X11 support disabled; Wayland remains available")
-endif()
-target_include_directories(tailremote PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/include"
-  "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  "${TR_SHARED_DIR}"
-  "${CMAKE_CURRENT_BINARY_DIR}"
-)
-if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.0.0")
-endif()
-target_compile_definitions(tailremote PRIVATE
-  TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
-  TAILREMOTE_HAS_VAAPI=1
-  _GNU_SOURCE
-)
-target_compile_options(tailremote PRIVATE
-  -Wall -Wextra -Werror
-  $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
-  $<$<CONFIG:Release>:${TR_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
-  $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
-)
-set_source_files_properties(src/encoder/tr_sw_csc.c PROPERTIES
-  COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
-)
-set_source_files_properties(${TR_WL_GENERATED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter")
+foreach(host_target tailremote tailremoted)
+  if(TAILREMOTE_EMBED_WEB)
+    target_sources(${host_target} PRIVATE src/host/tr_web_assets.c "${TR_WEB_GENERATED}")
+    target_compile_definitions(${host_target} PRIVATE TAILREMOTE_EMBED_WEB=1)
+    target_link_libraries(${host_target} PRIVATE ZLIB::ZLIB)
+  endif()
+  if(TAILREMOTE_ENABLE_X11 AND X11_FOUND)
+    target_sources(${host_target} PRIVATE src/capture/tr_capture_x11.c src/tr_input_x11.c)
+    target_compile_definitions(${host_target} PRIVATE TAILREMOTE_HAS_X11=1)
+    target_link_libraries(${host_target} PRIVATE PkgConfig::X11)
+    message(STATUS "Native X11 support enabled")
+  else()
+    message(STATUS "Native X11 support disabled; Wayland remains available")
+  endif()
+  target_include_directories(${host_target} PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${TR_SHARED_DIR}"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  if(NOT DEFINED TAILREMOTE_VERSION)
+    set(TAILREMOTE_VERSION "2.0.0")
+  endif()
+  target_compile_definitions(${host_target} PRIVATE
+    TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
+    TAILREMOTE_HAS_VAAPI=1
+    _GNU_SOURCE
+  )
+  target_compile_options(${host_target} PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+    $<$<CONFIG:Release>:${TR_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
+    $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
+  )
+  set_source_files_properties(src/encoder/tr_sw_csc.c PROPERTIES
+    COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
+  )
+  set_source_files_properties(${TR_WL_GENERATED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter")
 
-target_link_options(tailremote PRIVATE
-  $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
-  $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_PACK_REL}>>:-Wl,-z,pack-relative-relocs>
-  $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
-)
-target_link_libraries(tailremote PRIVATE
-  tailrtc
-  tailopus
-  tailhttp
-  PkgConfig::WAYLAND_CLIENT
-  dl
-  pthread
-  m
-)
-if(PIPEWIRE_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
-endif()
-if(SYSTEMD_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_SDBUS=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::SYSTEMD)
-endif()
-if(TR_HAS_FRACTIONAL_SCALE)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_FRACTIONAL_SCALE=1)
-endif()
+  target_link_options(${host_target} PRIVATE
+    $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
+    $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_PACK_REL}>>:-Wl,-z,pack-relative-relocs>
+    $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
+  )
+  target_link_libraries(${host_target} PRIVATE
+    tailrtc
+    tailopus
+    tailhttp
+    PkgConfig::WAYLAND_CLIENT
+    dl
+    pthread
+    m
+  )
+  if(PIPEWIRE_FOUND)
+    target_compile_definitions(${host_target} PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+    target_link_libraries(${host_target} PRIVATE PkgConfig::PIPEWIRE)
+  endif()
+  if(SYSTEMD_FOUND)
+    target_compile_definitions(${host_target} PRIVATE TAILREMOTE_HAS_SDBUS=1)
+    target_link_libraries(${host_target} PRIVATE PkgConfig::SYSTEMD)
+  endif()
+  if(TR_HAS_FRACTIONAL_SCALE)
+    target_compile_definitions(${host_target} PRIVATE TAILREMOTE_HAS_FRACTIONAL_SCALE=1)
+  endif()
+endforeach()
 
 include(CTest)
 if(BUILD_TESTING)
@@ -677,6 +688,10 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_embedded_web.py"
           $<TARGET_FILE:tailremote> "${TR_WEB_ROOT}")
       set_tests_properties(test_embedded_web PROPERTIES TIMEOUT 30)
+      add_test(NAME test_standalone_host
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_standalone.py"
+          $<TARGET_FILE:tailremoted> "${TR_WEB_ROOT}")
+      set_tests_properties(test_standalone_host PROPERTIES TIMEOUT 30)
     endif()
     add_test(
       NAME test_tailhttp_contract
@@ -688,7 +703,7 @@ if(BUILD_TESTING)
 endif()
 
 if(LIBEI_FOUND AND SYSTEMD_FOUND)
-  foreach(target tailremote test_portal_pipewire test_capture_x11)
+  foreach(target tailremote tailremoted test_portal_pipewire test_capture_x11)
     if(TARGET ${target})
       target_compile_definitions(${target} PRIVATE TAILREMOTE_HAS_LIBEI=1)
       target_link_libraries(${target} PRIVATE PkgConfig::LIBEI)
