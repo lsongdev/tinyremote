@@ -77,7 +77,8 @@ if (Test-Path -LiteralPath $buildDir) { Remove-Item -LiteralPath $buildDir -Recu
 if (Test-Path -LiteralPath $buildSrvDir) { Remove-Item -LiteralPath $buildSrvDir -Recurse -Force }
 
 Write-Output "Extracting Mbed TLS $mbedVersion..."
-& tar.exe -xjf $tarballPath -C $srcParent
+# Python is already required for the Windows build; use its safe bz2 extraction.
+& python -m tarfile --filter data -e $tarballPath $srcParent
 if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $srcDir 'CMakeLists.txt'))) {
     throw "Failed to extract $tarballPath"
 }
