@@ -5,87 +5,75 @@ import XCTest
 
 @MainActor
 final class PlatformTransferTests: XCTestCase {
-    private var savedItems: [[NSPasteboard.PasteboardType: Data]] = []
+    private var testPasteboard: NSPasteboard!
 
     override func setUp() async throws {
-        let pb = NSPasteboard.general
-        savedItems = (pb.pasteboardItems ?? []).map { item in
-            var map: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
-                if let data = item.data(forType: type) {
-                    map[type] = data
-                }
-            }
-            return map
-        }
+        testPasteboard = NSPasteboard.withUniqueName()
     }
 
     override func tearDown() async throws {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        if !savedItems.isEmpty {
-            let restored = savedItems.map { map -> NSPasteboardItem in
-                let item = NSPasteboardItem()
-                for (type, data) in map {
-                    item.setData(data, forType: type)
-                }
-                return item
-            }
-            pb.writeObjects(restored)
-        }
-        savedItems = []
+        testPasteboard?.releaseGlobally()
+        testPasteboard = nil
     }
 
     func testPollEmitsClipboardRichForImagePasteboard() throws {
         let transfer = PlatformTransfer()
+        transfer.pasteboard = testPasteboard
         var events: [Data] = []
         transfer.onClipboardEvent = { events.append($0) }
 
-        let pb = NSPasteboard.general
+        let pb = testPasteboard!
         pb.clearContents()
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         XCTAssertTrue(pb.setData(png, forType: .png))
 
         transfer.pollPasteboard()
         XCTAssertEqual(events.count, 1)
-        XCTAssertEqual(events[0], Data([0x15]))
-        XCTAssertEqual(BinaryControlFrame.decode(events[0]), .clipboardRich)
+        XCTAssertEqual(try XCTUnwrap(events.first), Data([0x15]))
+        XCTAssertEqual(BinaryControlFrame.decode(try XCTUnwrap(events.first)), .clipboardRich)
     }
 
     func testPollEmitsClipboardRichForHtmlWithImageAndFallbackText() throws {
         let transfer = PlatformTransfer()
+        transfer.pasteboard = testPasteboard
         var events: [Data] = []
         transfer.onClipboardEvent = { events.append($0) }
 
-        let pb = NSPasteboard.general
+        let pb = testPasteboard!
         pb.clearContents()
         let html = #"hello<b>rich</b><img src="data:image/png;base64,iVBORw0KGgo=">"#
-        XCTAssertTrue(pb.setString(html, forType: .html))
-        XCTAssertTrue(pb.setString("hellorich", forType: .string))
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString(html, forType: .html))
+        XCTAssertTrue(item.setString("hellorich", forType: .string))
+        XCTAssertTrue(pb.writeObjects([item]))
 
         transfer.pollPasteboard()
         XCTAssertEqual(events.count, 1)
-        XCTAssertEqual(events[0], Data([0x15]))
-        XCTAssertEqual(BinaryControlFrame.decode(events[0]), .clipboardRich)
+        XCTAssertEqual(try XCTUnwrap(events.first), Data([0x15]))
+        XCTAssertEqual(BinaryControlFrame.decode(try XCTUnwrap(events.first)), .clipboardRich)
     }
 
     func testPollEmitsClipboardTextForPlainHtmlWithoutMedia() throws {
         let transfer = PlatformTransfer()
+        transfer.pasteboard = testPasteboard
         var events: [Data] = []
         transfer.onClipboardEvent = { events.append($0) }
 
-        let pb = NSPasteboard.general
+        let pb = testPasteboard!
         pb.clearContents()
-        XCTAssertTrue(pb.setString("<b>hello</b>", forType: .html))
-        XCTAssertTrue(pb.setString("hello", forType: .string))
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString("<b>hello</b>", forType: .html))
+        XCTAssertTrue(item.setString("hello", forType: .string))
+        XCTAssertTrue(pb.writeObjects([item]))
 
         transfer.pollPasteboard()
         XCTAssertEqual(events.count, 1)
-        XCTAssertEqual(BinaryControlFrame.decode(events[0]), .clipboardText(fetch: false, text: "hello"))
+        XCTAssertEqual(BinaryControlFrame.decode(try XCTUnwrap(events.first)), .clipboardText(fetch: false, text: "hello"))
     }
 
     func testSetClipboardContentPreservesHtmlAndTextViaController() async throws {
         let controller = HostController()
+        controller.transfer.pasteboard = testPasteboard
         var events: [Data] = []
         controller.transfer.onClipboardEvent = { events.append($0) }
 
@@ -104,7 +92,7 @@ final class PlatformTransferTests: XCTestCase {
         let res = await controller.handle(req)
         XCTAssertEqual(res.status, 200)
 
-        let pb = NSPasteboard.general
+        let pb = testPasteboard!
         XCTAssertEqual(pb.string(forType: .html), html)
         XCTAssertEqual(pb.string(forType: .string), "hellorich")
 
@@ -129,16 +117,17 @@ final class PlatformTransferTests: XCTestCase {
         try Data("beta123".utf8).write(to: file2)
 
         let transfer = PlatformTransfer()
+        transfer.pasteboard = testPasteboard
         var events: [Data] = []
         transfer.onClipboardEvent = { events.append($0) }
 
-        let pb = NSPasteboard.general
+        let pb = testPasteboard!
         pb.clearContents()
         XCTAssertTrue(pb.writeObjects([dirURL as NSURL, emptyURL as NSURL, file1 as NSURL, file2 as NSURL]))
 
         transfer.pollPasteboard()
         XCTAssertEqual(events.count, 1)
-        guard case .clipboardFile(let files) = BinaryControlFrame.decode(events[0]) else {
+        guard case .clipboardFile(let files) = BinaryControlFrame.decode(try XCTUnwrap(events.first)) else {
             return XCTFail("Expected clipboardFile binary frame")
         }
         XCTAssertEqual(files.count, 2)
@@ -155,10 +144,11 @@ final class PlatformTransferTests: XCTestCase {
 
     func testPollAndClipboardTextSkipConcealedAndTransientPasteboard() throws {
         let transfer = PlatformTransfer()
+        transfer.pasteboard = testPasteboard
         var events: [Data] = []
         transfer.onClipboardEvent = { events.append($0) }
 
-        let pb = NSPasteboard.general
+        let pb = testPasteboard!
         for marker in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
             pb.clearContents()
             let item = NSPasteboardItem()
@@ -175,7 +165,7 @@ final class PlatformTransferTests: XCTestCase {
         XCTAssertTrue(pb.setString("plain-after-secret", forType: .string))
         transfer.pollPasteboard()
         XCTAssertEqual(events.count, 1)
-        XCTAssertEqual(BinaryControlFrame.decode(events[0]), .clipboardText(fetch: false, text: "plain-after-secret"))
+        XCTAssertEqual(BinaryControlFrame.decode(try XCTUnwrap(events.first)), .clipboardText(fetch: false, text: "plain-after-secret"))
         XCTAssertEqual(transfer.clipboardText(), "plain-after-secret")
 
         pb.clearContents()
@@ -183,7 +173,7 @@ final class PlatformTransferTests: XCTestCase {
         XCTAssertTrue(pb.setString(large, forType: .string))
         transfer.pollPasteboard()
         XCTAssertEqual(events.count, 2)
-        XCTAssertEqual(BinaryControlFrame.decode(events[1]), .clipboardText(fetch: true, text: ""))
+        XCTAssertEqual(BinaryControlFrame.decode(try XCTUnwrap(events.dropFirst().first)), .clipboardText(fetch: true, text: ""))
     }
 
     func testSanitizeFilenameStripsBidiControlsAndPreservesUnicode() throws {
@@ -213,6 +203,7 @@ final class PlatformTransferTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
 
         let transfer = PlatformTransfer()
+        transfer.pasteboard = testPasteboard
         let r1 = try transfer.createUploadFile(
             filename: "invoice_\u{202E}gpj.exe",
             destination: "downloads",

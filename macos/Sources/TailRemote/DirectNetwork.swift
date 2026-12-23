@@ -6,7 +6,11 @@ struct DirectNetworkConfig: Equatable, Sendable {
     static let defaultPort: UInt16 = 7444
 
     static func isValidPort(_ port: Int) -> Bool {
-        (1024...65535).contains(port) && port != Int(TSAccess.localPort) && port != TSAccess.remotePort
+        #if TAILREMOTE_HOST_ONLY
+        return (1024...65535).contains(port)
+        #else
+        return (1024...65535).contains(port) && port != Int(TSAccess.localPort) && port != TSAccess.remotePort
+        #endif
     }
 
     static func isValidPort(_ port: UInt16) -> Bool {
@@ -413,7 +417,13 @@ enum SettingsStore {
 
     static func loadDirectNetwork(
         from url: URL = defaultURL,
-        tailscaleInstalled: () -> Bool = { TSAccess.isInstalled() }
+        tailscaleInstalled: () -> Bool = {
+            #if TAILREMOTE_HOST_ONLY
+            false
+            #else
+            TSAccess.isInstalled()
+            #endif
+        }
     ) -> DirectNetworkConfig {
         let root = readDictionary(from: url)
         if let sub = root["directNetwork"] as? [String: Any] {

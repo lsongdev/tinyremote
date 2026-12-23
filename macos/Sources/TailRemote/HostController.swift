@@ -14,21 +14,30 @@ final class HostController {
     let displays: PlatformDisplays
     let transfer = PlatformTransfer()
     let dropProbe = DropTargetProbe()
+    #if !TAILREMOTE_HOST_ONLY
     var nativeFileDrag = NativeFileDrag()
+    #endif
 
-    init(displays: PlatformDisplays? = nil) {
+    let standaloneBindHost: String?
+
+    init(displays: PlatformDisplays? = nil, standaloneBindHost: String? = nil, directConfig: DirectNetworkConfig? = nil) {
         self.displays = displays ?? PlatformDisplays()
+        self.standaloneBindHost = standaloneBindHost
+        self.directConfig = directConfig ?? SettingsStore.loadDirectNetwork()
+        self.directListening = standaloneBindHost != nil && self.directConfig.enabled
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
     }
     var deviceName: String { Host.current().localizedName ?? "Mac" }
+    #if !TAILREMOTE_HOST_ONLY
     var access: TSAccess?
     var peersDiscoverer: (@Sendable ([TSAccess.Node]) async throws -> [[String: Any]])?
+    #endif
     var networkError: String?
     var displayError: String?
-    var directConfig: DirectNetworkConfig = SettingsStore.loadDirectNetwork()
+    var directConfig: DirectNetworkConfig
     private var directListening = false
     var directError: String?
     var onDirectConfigChanged: ((DirectNetworkConfig, @escaping @MainActor (Error?) -> Void) -> Void)?
@@ -49,11 +58,15 @@ final class HostController {
         transfer.onClipboardEvent = { [weak engine] frame in
             engine?.broadcastBinary(frame)
         }
-        AppUpdater.shared.onStateChanged = { [weak engine] update in
-            if let frame = BinaryControlFrame.encodeHostUpdate(from: update) {
-                engine?.broadcastBinary(frame)
+        #if !TAILREMOTE_HOST_ONLY
+        if standaloneBindHost == nil {
+            AppUpdater.shared.onStateChanged = { [weak engine] update in
+                if let frame = BinaryControlFrame.encodeHostUpdate(from: update) {
+                    engine?.broadcastBinary(frame)
+                }
             }
         }
+        #endif
         return engine
     }()
 
@@ -219,10 +232,17 @@ final class HostController {
     func isSameDeviceRequest(_ req: HostRequest) -> Bool {
         if req.local { return true }
         if req.direct { return false }
+        #if TAILREMOTE_HOST_ONLY
+        return false
+        #else
         return req.clientIP.map { access?.addresses.contains($0) == true } == true
+        #endif
     }
 
     func handle(_ req: HostRequest) async -> HostResponse {
+        if standaloneBindHost != nil, ["/api/update/check", "/api/update/install", "/api/peers", "/api/wake", "/api/direct"].contains(req.path) {
+            return .error("Not available in standalone mode.", status: 403)
+        }
         do {
             if let syncPayload = try handleSyncRoute(req) {
                 return try .json(syncPayload)
@@ -230,9 +250,15 @@ final class HostController {
             let response: Any
             switch (req.method, req.path) {
             case ("GET", "/api/status"):
-                let system = await PlatformStatusCache.shared.snapshot()
+                let system: PlatformStatusCache.Snapshot
+                if standaloneBindHost != nil {
+                    system = .init(screenRecording: CGPreflightScreenCaptureAccess(), launchAtLogin: false)
+                } else {
+                    system = await PlatformStatusCache.shared.snapshot()
+                }
                 let sessions = await media.sessionSummaries()
                 response = buildStatusPayload(req, sessions: sessions, system: system)
+            #if !TAILREMOTE_HOST_ONLY
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 guard let access, access.online else {
@@ -260,6 +286,7 @@ final class HostController {
                     updateDirect(enabled: parsed.enabled, port: parsed.port, rotateToken: parsed.rotateToken) { cont.resume(with: $0) }
                 }
                 response = directStatusPayload(includeToken: true)
+            #endif
             case ("POST", "/api/offer"):
                 response = try await handleOffer(req)
             case ("POST", let p) where p.hasPrefix("/api/sessions/"):
@@ -298,6 +325,7 @@ final class HostController {
         }
     }
 
+    #if !TAILREMOTE_HOST_ONLY
     func wakeablePeersPayload(localLANs: [LANInterface]) -> [[String: Any]] {
         guard !localLANs.isEmpty else { return [] }
         let cached = WakeOnLAN.loadCachedPeers()
@@ -329,4 +357,5 @@ final class HostController {
                 return lhs.localizedStandardCompare(rhs) == .orderedAscending
             }
     }
+    #endif
 }

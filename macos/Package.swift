@@ -2,7 +2,9 @@
 import Foundation
 import PackageDescription
 
-let skipWebRTC = ProcessInfo.processInfo.environment["TAILREMOTE_SKIP_WEBRTC"] == "1"
+let hostOnly = ProcessInfo.processInfo.environment["TAILREMOTE_HOST_ONLY"] == "1"
+let embedWeb = hostOnly && ProcessInfo.processInfo.environment["TAILREMOTE_EMBED_WEB"] == "1"
+let skipWebRTC = hostOnly || ProcessInfo.processInfo.environment["TAILREMOTE_SKIP_WEBRTC"] == "1"
 let localWebRTCPath = ProcessInfo.processInfo.environment["TAILREMOTE_WEBRTC_LOCAL_PATH"]
 
 var packageDeps: [Package.Dependency] = []
@@ -99,9 +101,25 @@ packageTargets.append(contentsOf: [
         ]
     ),
     .target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
-    .executableTarget(name: "TailRemote", dependencies: ["CTailRTC", "VirtualDisplay"]),
-    .testTarget(name: "HostHTTPServerTests", dependencies: ["TailRemote"])
+    // Executable targets are selected below; SwiftPM disallows overlapping source paths.
 ])
+
+if hostOnly {
+    packageTargets.append(.executableTarget(
+        name: "TailRemoteHost", dependencies: ["CTailRTC", "VirtualDisplay"],
+        path: "Sources/TailRemote",
+        exclude: ["App.swift", "CLI.swift", "UI", "AITroubleshoot.swift", "NonModalAlert.swift",
+                  "Updater.swift", "UpdaterInstall.swift", "UpdaterTypes.swift", "TSAccess.swift",
+                  "TailscaleProxyPeer.swift", "PeerDiscovery.swift", "WakeOnLAN.swift", "DirectNetworkBonjour.swift",
+                  "Platform/NativeFileDrag.swift", "Platform/PrivilegedInputDaemon.swift"],
+        swiftSettings: [.define("TAILREMOTE_HOST_ONLY")] + (embedWeb ? [.define("TAILREMOTE_EMBED_WEB")] : [])
+    ))
+} else {
+    packageTargets.append(contentsOf: [
+        .executableTarget(name: "TailRemote", dependencies: ["CTailRTC", "VirtualDisplay"], exclude: ["HostMain.swift"]),
+        .testTarget(name: "HostHTTPServerTests", dependencies: ["TailRemote"])
+    ])
+}
 
 if let webrtcDep {
     packageTargets.append(contentsOf: [
@@ -113,7 +131,7 @@ if let webrtcDep {
 let package = Package(
     name: "TailRemote",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "TailRemote", targets: ["TailRemote"])],
+    products: hostOnly ? [.executable(name: "tailremote-host", targets: ["TailRemoteHost"])] : [.executable(name: "TailRemote", targets: ["TailRemote"])],
     dependencies: packageDeps,
     targets: packageTargets
 )

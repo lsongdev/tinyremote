@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Loopback-only smoke test for the standalone host; never creates a media session."""
+import json
+import os
+import pathlib
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+root = pathlib.Path(__file__).resolve().parents[2]
+binary = pathlib.Path(sys.argv[1]).resolve()
+# Exercise the distributed executable directly, including automatic sibling web assets.
+base = [str(binary)] if binary.name.startswith('tailremoted-') or (binary.parent / 'web' / 'index.html').is_file() else [str(binary), 'serve', '--web-root', str(root / 'web')]
+env = dict(os.environ)
+env.pop('TAILREMOTE_TOKEN', None)
+token = secrets.token_hex(32)
+check = subprocess.run(base[:1] + ([] if binary.name.startswith('tailremoted-') else ['serve']) + ['permissions', '--check'], env=env, capture_output=True, timeout=5)
+assert check.returncode in (0, 1) and b'Screen Recording:' in check.stdout and b'Accessibility:' in check.stdout
+for args in ([], ['--token', 'short'], ['--token', token, '--listen', '0.0.0.0'],
+             ['--token', token, '--listen', '203.0.113.2']):
+    result = subprocess.run(base + args, env=env, capture_output=True, timeout=5)
+    assert result.returncode == 2, 'unsafe options accepted'
+
+with socket.socket() as s:
+    s.bind(('127.0.0.1', 0))
+    port = s.getsockname()[1]
+url = f'http://127.0.0.1:{port}'
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def request(path, data=None, cookie=None, origin=None):
+    headers = {}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
+    if cookie:
+        headers['Cookie'] = cookie
+    if origin:
+        headers['Origin'] = origin
+    req = urllib.request.Request(url + path, headers=headers,
+                                 data=None if data is None else json.dumps(data).encode())
+    try:
+        with opener.open(req, timeout=3) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers, exc.read()
+
+
+with tempfile.TemporaryDirectory() as tempdir:
+    path = pathlib.Path(tempdir) / 'token'
+    path.write_text(token + '\n')
+    path.chmod(0o600)
+    with tempfile.TemporaryFile(mode='w+') as log:
+        proc = subprocess.Popen(base + ['--port', str(port), '--token-file', str(path), '--no-permission-prompt'],
+                                env=env, cwd=tempdir, stdout=log, stderr=log)
+        try:
+            for _ in range(60):
+                assert proc.poll() is None, 'host exited before listening'
+                try:
+                    status, _, body = request('/')
+                    break
+                except (OSError, urllib.error.URLError):
+                    time.sleep(.1)
+            else:
+                raise AssertionError('host did not listen')
+            assert status == 200 and b'authForm' in body
+            assert request('/style.css')[0] == 200
+            assert request('/app.js')[0] == 200
+            assert request('/favicon-missing.png')[0] == 404
+            assert request('/api/device')[0] == 401
+            assert request('/api/offer', {}, origin=url)[0] == 401
+            assert request('/api/auth', {'token': token}, origin='http://example.org')[0] == 403
+            assert request('/api/auth', {'token': 'wrong'}, origin=url)[0] == 401
+            assert not request('/?token=' + token)[1].get('Set-Cookie')
+            status, headers, _ = request('/api/auth', {'token': token}, origin=url)
+            assert status == 200
+            cookie = headers['Set-Cookie']
+            assert 'HttpOnly' in cookie and 'Max-Age' not in cookie and token not in cookie
+            assert request('/api/device', cookie='tr_direct=' + token)[0] == 401
+            cookie = cookie.split(';')[0]
+            assert request('/api/device', cookie=cookie)[0] == 200
+            status, _, body = request('/api/status', cookie=cookie)
+            assert status == 200
+            state = json.loads(body)
+            assert state['direct']['enabled'] and state['direct']['listening']
+            assert not state['launchAtLogin']
+            assert request('/api/update/install', {}, cookie=cookie, origin=url)[0] == 403
+            assert request('/api/peers', cookie=cookie)[0] == 403
+        finally:
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise AssertionError('host did not shut down')
+            log.seek(0)
+            assert token not in log.read(), 'secret logged by host'
+            assert proc.returncode == 0
+print('Standalone unauthenticated / authenticated HTTP and graceful shutdown passed')

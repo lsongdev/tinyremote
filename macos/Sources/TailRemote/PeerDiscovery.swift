@@ -43,7 +43,6 @@ struct DesktopPeer: Sendable, Equatable {
     }
 }
 
-struct ReverseControlActive: Error {}
 
 enum PeerDiscovery {
     private static let directSession: URLSession = {

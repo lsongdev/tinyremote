@@ -164,19 +164,25 @@ final class PlatformInputSession: NSObject {
             }
         }
         buttonsDown.removeAll()
+        #if !TAILREMOTE_HOST_ONLY
         if forwardedToDaemon {
             forwardedToDaemon = false
             PrivilegedInputClient.shared.release(sessionID: sessionID)
         }
+        #endif
     }
 
     /// The session selects the display. Coordinates are normalized within its captured image.
     func handle(_ data: Data) {
+        #if TAILREMOTE_HOST_ONLY
+        if IsSecureEventInputEnabled() { return }
+        #else
         if IsSecureEventInputEnabled(),
            PrivilegedInputClient.shared.forward(sessionID: sessionID, display: display, data: data) {
             forwardedToDaemon = true
             return
         }
+        #endif
         handleDirect(data)
     }
 

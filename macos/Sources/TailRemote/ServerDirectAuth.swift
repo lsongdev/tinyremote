@@ -23,8 +23,9 @@ extension HostHTTPServer {
         let origin = "http://" + host
         let peerIP = request.clientIP
 
+        #if !TAILREMOTE_HOST_ONLY
         // Short QR/link bootstrap: GET /T/<token> or /t/<token> sets HttpOnly cookie and redirects to /.
-        if request.method == "GET",
+        if allowURLToken, request.method == "GET",
            (request.path.hasPrefix("/T/") || request.path.hasPrefix("/t/")) {
             let pathToken = String(request.path.dropFirst(3))
             if !pathToken.isEmpty && !pathToken.contains("/") {
@@ -60,7 +61,7 @@ extension HostHTTPServer {
         }
 
         // One-click QR / link bootstrap: GET /?token=<secret> sets HttpOnly cookie and strips token from URL.
-        if request.method == "GET" && !request.path.hasPrefix("/api/"),
+        if allowURLToken, request.method == "GET" && !request.path.hasPrefix("/api/"),
            let queryToken = request.query["token"], !queryToken.isEmpty {
             if let retryAfter = rateLimitRetryAfter(peerIP) {
                 return rateLimitedResponse(retryAfter: retryAfter)
@@ -73,6 +74,8 @@ extension HostHTTPServer {
             }
             recordAuthFailure(peerIP)
         }
+
+        #endif
 
         // Handle POST /api/auth before checking cookie.
         if request.path == "/api/auth" && request.method == "POST" {
@@ -88,7 +91,13 @@ extension HostHTTPServer {
             if let retryAfter = rateLimitRetryAfter(peerIP) {
                 return rateLimitedResponse(retryAfter: retryAfter)
             }
-            if !directConfig.token.isEmpty && DirectNetworkConfig.constantTimeEqual(cookieValue, directConfig.token) {
+            let validCookie: Bool
+            if allowURLToken {
+                validCookie = !directConfig.token.isEmpty && DirectNetworkConfig.constantTimeEqual(cookieValue, directConfig.token)
+            } else {
+                validCookie = hostAuthorization?.hasSession(cookieValue) == true
+            }
+            if validCookie {
                 authenticated = true
             } else {
                 recordAuthFailure(peerIP)
@@ -104,7 +113,7 @@ extension HostHTTPServer {
             return .error("Authentication required.", status: 401, authRequired: true, extraHeaders: extra)
         }
         if request.path == "/api/peers" {
-            return .error("Tailnet access required.", status: 403)
+            return .error("Peer discovery unavailable in direct mode.", status: 403)
         }
 
         let resp = await response(to: request, local: false, direct: true, origin: origin, clientIP: peerIP, hostHeader: host, inlineStatus: authenticated)
@@ -116,6 +125,7 @@ extension HostHTTPServer {
         return resp
     }
 
+    #if !TAILREMOTE_HOST_ONLY
     private func makeBootstrapResponse(base: HostResponse, path: String, token: String) -> HostResponse {
         let cookie = makeDirectCookie(token: token)
         if base.status == 200, base.headers["content-type"]?.lowercased().hasPrefix("text/html") == true {
@@ -139,6 +149,8 @@ extension HostHTTPServer {
             ]
         )
     }
+
+    #endif
 
     private func rateLimitRetryAfter(_ peerIP: String) -> Int? {
         let now = Date()
@@ -186,6 +198,11 @@ extension HostHTTPServer {
 
     func clearAllAuthFailures() {
         authFailures.removeAll()
+        if !allowURLToken, directConfig.enabled {
+            hostAuthorization = HostAuthorization(policy: TokenAuthorizationPolicy(token: directConfig.token))
+        } else {
+            hostAuthorization = nil
+        }
     }
 
     private func handleDirectAuth(_ request: HTTPRequest, peerIP: String) async -> HostResponse {
@@ -200,10 +217,10 @@ extension HostHTTPServer {
         } catch {
             return .error("Enter the passcode to connect.", status: 400, authRequired: true)
         }
-        return completeDirectAuth(body: body, peerIP: peerIP)
+        return await completeDirectAuth(body: body, peerIP: peerIP)
     }
 
-    private func completeDirectAuth(body: Data, peerIP: String) -> HostResponse {
+    private func completeDirectAuth(body: Data, peerIP: String) async -> HostResponse {
         guard directConfig.enabled else {
             return .error("Direct access has expired.", status: 401, authRequired: true)
         }
@@ -214,14 +231,34 @@ extension HostHTTPServer {
             return rateLimitedResponse(retryAfter: retryAfter)
         }
         let candidate = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard DirectNetworkConfig.tokenMatches(candidate, expected: directConfig.token) else {
-            recordAuthFailure(peerIP)
-            return .error("Incorrect passcode.", status: 401, authRequired: true)
+        let credential: String
+        if allowURLToken {
+            guard DirectNetworkConfig.tokenMatches(candidate, expected: directConfig.token) else {
+                recordAuthFailure(peerIP)
+                return .error("Incorrect passcode.", status: 401, authRequired: true)
+            }
+            credential = directConfig.token
+        } else {
+            guard let authorization = hostAuthorization else {
+                return .error("Authorization unavailable.", status: 503, authRequired: true)
+            }
+            let allowed = await authorization.policy.allows(token: candidate, peerIP: peerIP)
+            guard directConfig.enabled, hostAuthorization?.generation == authorization.generation else {
+                return .error("Direct access has expired.", status: 401, authRequired: true)
+            }
+            guard allowed else {
+                recordAuthFailure(peerIP)
+                return .error("Incorrect access token.", status: 401, authRequired: true)
+            }
+            guard let session = hostAuthorization?.issueSession() else {
+                return .error("Unable to create session.", status: 503, authRequired: true)
+            }
+            credential = session
         }
         clearAuthFailures(peerIP)
         do {
             return try .json(["ok": true], status: 200, extraHeaders: [
-                "Set-Cookie": makeDirectCookie(token: directConfig.token)
+                "Set-Cookie": makeDirectCookie(token: credential)
             ])
         } catch {
             return .error(error.localizedDescription, status: 500)
@@ -241,7 +278,7 @@ extension HostHTTPServer {
     }
 
     private func makeDirectCookie(token: String) -> String {
-        "\(Self.directCookieName)=\(token); HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000"
+        "\(Self.directCookieName)=\(token); HttpOnly; SameSite=Lax; Path=/" + (allowURLToken ? "; Max-Age=31536000" : "")
     }
 
     private func makeClearDirectCookie() -> String {

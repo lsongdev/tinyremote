@@ -28,20 +28,24 @@ extension HostController {
                 "deviceType": Self.localDeviceType,
                 "viewing": media.hasViewer(address: req.clientIP),
             ]
+            #if !TAILREMOTE_HOST_ONLY
             if !req.direct {
                 devicePayload["lan"] = WakeOnLAN.activeLANInterfaces().map(\.dictionary)
             }
+            #endif
             return devicePayload
         case ("GET", "/api/control-state"):
             return ["viewing": media.hasViewer(address: req.clientIP)]
         case ("POST", "/api/control-state"):
             media.endViewers(address: req.clientIP)
             return ["viewing": false]
+        #if !TAILREMOTE_HOST_ONLY
         case ("POST", "/api/update/install"):
             guard AppUpdater.shared.installAvailableForRemote() else {
                 throw PlatformError("No update available.", status: 409)
             }
             return ["update": AppUpdater.shared.remoteStatusPayload()]
+        #endif
         case ("DELETE", let p) where p.hasPrefix("/api/sessions/"):
             let sessionID = String(p.dropFirst("/api/sessions/".count))
             try authorizeSessionAccess(req, sessionID: sessionID)
@@ -56,31 +60,43 @@ extension HostController {
 
     @inline(never)
     func buildStatusPayload(_ req: HostRequest, sessions: [[String: Any]], system: PlatformStatusCache.Snapshot) -> [String: Any] {
-        let localLANs = WakeOnLAN.activeLANInterfaces()
+        #if TAILREMOTE_HOST_ONLY
+        let url: String? = nil
+        let update: [String: Any] = ["state": "idle"]
+        let lan: [[String: Any]] = []
+        #else
+        let url = access?.url.absoluteString
+        let localLANs = standaloneBindHost == nil ? WakeOnLAN.activeLANInterfaces() : []
+        let update: [String: Any] = standaloneBindHost == nil ? AppUpdater.shared.remoteStatusPayload() : ["state": "idle"]
+        let lan = localLANs.map(\.dictionary)
+        #endif
         var status: [String: Any] = [
             "name": deviceName,
             "platform": "macos",
-            "url": access?.url.absoluteString as Any,
+            "url": url as Any,
             "sameDevice": isSameDeviceRequest(req),
             "networkError": networkError as Any, "displayError": displayError as Any,
             "screenRecording": system.screenRecording,
-            "accessibility": AXIsProcessTrusted(),
-            "launchAtLogin": system.launchAtLogin,
+            "accessibility": standaloneBindHost != nil ? CGPreflightPostEventAccess() : AXIsProcessTrusted(),
+            "launchAtLogin": standaloneBindHost == nil && system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
             "codecs": media.supportedCodecs, "localSettings": req.local,
-            "update": AppUpdater.shared.remoteStatusPayload(),
+            "update": update,
             "direct": directStatusPayload(includeToken: req.local),
-            "lan": localLANs.map(\.dictionary)
+            "lan": lan
         ]
+        #if !TAILREMOTE_HOST_ONLY
         if !req.direct {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }
         }
+        #endif
         if let error = media.lastSessionError { status["lastSessionError"] = error }
         return status
     }
 
+    #if !TAILREMOTE_HOST_ONLY
     @inline(never)
     func handleWake(_ req: HostRequest) async throws -> Any {
         guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
@@ -120,6 +136,7 @@ extension HostController {
         return ["ok": true, "mac": mac, "via": localName, "relayed": false]
     }
 
+    #endif
     @inline(never)
     func parseDirectPost(_ req: HostRequest) throws -> (enabled: Bool?, port: UInt16?, rotateToken: Bool) {
         guard req.local else { throw PlatformError("Local access required.", status: 403) }
@@ -208,14 +225,17 @@ extension HostController {
         do {
             let parsed = try parseOffer(req)
             let hostIPs: [String]
-            let viewer: TSAccess.Node?
+            let viewer: MediaViewer?
             if req.direct {
-                guard let hostIP = DirectNetwork.resolveHostIP(hostHeader: req.hostHeader, clientIP: req.clientIP) else {
+                guard let hostIP = standaloneBindHost ?? DirectNetwork.resolveHostIP(hostHeader: req.hostHeader, clientIP: req.clientIP) else {
                     throw PlatformError("No active IPv4 interface available for Direct Network.", status: 500)
                 }
                 hostIPs = [hostIP]
                 viewer = nil
             } else {
+                #if TAILREMOTE_HOST_ONLY
+                throw PlatformError("Direct host access required.", status: 403)
+                #else
                 let link: TSAccess.Link
                 if let cached = try access?.cachedLink(from: req.clientIP) {
                     link = cached
@@ -225,7 +245,17 @@ extension HostController {
                     }
                 }
                 hostIPs = link.hostIPs
-                viewer = link.viewer
+                let node = link.viewer
+                viewer = MediaViewer(id: node.ID, addresses: node.TailscaleIPs ?? [],
+                        connectionPath: { TSAccess.connectionPath(for: node.ID, fallback: node.networkPath) },
+                        checkDirection: { switching in
+                            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                                PeerDiscovery.checkControlDirection(node, switchDirection: switching) { error in
+                                    if let error { cont.resume(throwing: error) } else { cont.resume() }
+                                }
+                            }
+                        })
+                #endif
             }
             let result = try await media.answer(
                 sdp: parsed.sdp, displayID: parsed.display, fps: parsed.fps,
@@ -341,6 +371,11 @@ extension HostController {
            normX.isFinite, normY.isFinite {
             let resolved = try transfer.resolveClipboardFiles(files)
             let displayID = (payload["display"] as? String).flatMap { displays.resolve($0) } ?? CGMainDisplayID()
+            #if TAILREMOTE_HOST_ONLY
+            transfer.writeClipboardFiles(resolved)
+            let pasted = await pasteAtAction(normX, normY, displayID)
+            return ["pasted": pasted, "dropped": false]
+            #else
             let result = await nativeFileDrag.performDropWithFallback(
                 urls: resolved.map(\.url),
                 at: normX,
@@ -355,6 +390,7 @@ extension HostController {
                 return ["pasted": false, "dropped": false, "pending": true]
             }
             return ["pasted": result.pasted, "dropped": result.dropped]
+            #endif
         }
         try transfer.setClipboardFiles(files)
         return [:] as [String: String]

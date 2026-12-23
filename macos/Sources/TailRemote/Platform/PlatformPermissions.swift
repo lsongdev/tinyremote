@@ -7,6 +7,20 @@ enum PlatformPermissions {
         ["screen": CGPreflightScreenCaptureAccess(), "control": AXIsProcessTrusted()]
     }
 
+    /// Consent for a locally launched CLI. Uses system prompts only, never a
+    /// remote request or an application window. The user must grant access.
+    @MainActor static func requestMissingForStandalone(prompt: Bool) -> [String: Bool] {
+        if prompt {
+            if !CGPreflightScreenCaptureAccess() {
+                _ = CGRequestScreenCaptureAccess()
+            }
+            if !CGPreflightPostEventAccess() {
+                _ = CGRequestPostEventAccess()
+            }
+        }
+        return ["screen": CGPreflightScreenCaptureAccess(), "control": CGPreflightPostEventAccess()]
+    }
+
     private static let screenPromptedKey = "TailRemote.screenPermissionPrompted"
     private static let controlPromptedKey = "TailRemote.controlPermissionPrompted"
 

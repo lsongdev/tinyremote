@@ -4,11 +4,13 @@ cd "$(dirname "$0")"
 
 configuration=${CONFIGURATION:-release}
 ui_test=${TAILREMOTE_UI_TEST:-0}
+host_only=0
 for arg in "$@"; do
     case "$arg" in
         --release) configuration=release ;;
         --debug) configuration=debug ;;
         --ui-test) ui_test=1 ;;
+        --host) host_only=1 ;;
         *)
             echo "Unknown argument: $arg" >&2
             exit 2
@@ -68,6 +70,37 @@ if [[ "$configuration" == "release" ]]; then
     rm -rf "$ld_probe_dir"
 fi
 export TAILREMOTE_SKIP_WEBRTC=1
+if [[ "$host_only" == "1" ]]; then
+    if [[ "$ui_test" == "1" ]]; then echo "--ui-test does not apply to --host" >&2; exit 2; fi
+    export TAILREMOTE_HOST_ONLY=1
+    # Host-only has no package dependencies. SwiftPM may remove the desktop
+    # graph's lockfile; preserve the original bytes without overwriting edits.
+    if [[ -f Package.resolved ]]; then
+        lock_backup=$(mktemp)
+        cp -p Package.resolved "$lock_backup"
+        trap 'if [[ ! -e Package.resolved ]]; then cp -p "$lock_backup" Package.resolved; fi; rm -f "$lock_backup"' EXIT
+    fi
+    export TAILREMOTE_EMBED_WEB=1
+    web_stage="$PWD/.build/host-web"
+    mkdir -p "$web_stage"
+    rsync -a --delete ../web/ "$web_stage/"
+    python3 ../scripts/minify-web.py "$web_stage"
+    python3 ../scripts/embed-web-swift.py "$web_stage" Sources/TailRemote/EmbeddedWebData.generated.swift
+    scratch="$PWD/.build/host-scratch"
+    swift build --scratch-path "$scratch" -c "$configuration" --arch "$arch" --product tailremote-host "${build_flags[@]}"
+    products=$(swift build --scratch-path "$scratch" -c "$configuration" --arch "$arch" --show-bin-path)
+    dist="$PWD/.build/host-dist"
+    mkdir -p "$dist"
+    cp "$products/tailremote-host" "$dist/tailremote-host"
+    if [[ "$configuration" == "release" ]]; then
+        strip -N "$dist/tailremote-host"
+    fi
+    codesign --force --sign "${SIGN_IDENTITY:--}" "$dist/tailremote-host"
+    codesign --verify --strict "$dist/tailremote-host"
+    printf '%s\n' "$dist/tailremote-host"
+    exit 0
+fi
+unset TAILREMOTE_HOST_ONLY TAILREMOTE_EMBED_WEB
 swift build -c "$configuration" --arch "$arch" --product TailRemote "${build_flags[@]}"
 products=$(swift build -c "$configuration" --arch "$arch" --show-bin-path)
 app="$PWD/.build/TailRemote.app"

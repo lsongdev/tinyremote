@@ -7,6 +7,9 @@ import ServiceManagement
 @MainActor
 enum TailRemoteApp {
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "serve" {
+            StandaloneHost.run(Array(CommandLine.arguments.dropFirst(2)))
+        }
         if CommandLine.arguments.contains("--daemon") {
             PrivilegedInputDaemon.run()
         }

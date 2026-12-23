@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
+
+#if !TAILREMOTE_HOST_ONLY
 import ServiceManagement
+#endif
 
 final class PlatformStatusCache: @unchecked Sendable {
     struct Snapshot: Sendable {
@@ -9,10 +12,12 @@ final class PlatformStatusCache: @unchecked Sendable {
     }
 
     static let shared = PlatformStatusCache {
-        Snapshot(
-            screenRecording: CGPreflightScreenCaptureAccess(),
-            launchAtLogin: SMAppService.mainApp.status == .enabled
-        )
+        #if TAILREMOTE_HOST_ONLY
+        let launchAtLogin = false
+        #else
+        let launchAtLogin = SMAppService.mainApp.status == .enabled
+        #endif
+        return Snapshot(screenRecording: CGPreflightScreenCaptureAccess(), launchAtLogin: launchAtLogin)
     }
 
     private let lock = NSLock()

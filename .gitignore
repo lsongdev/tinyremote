@@ -7,3 +7,7 @@ macos/dist/
 __pycache__/
 dist/
 tailrtc/.deps/
+
+/build/
+
+/macos/Sources/TailRemote/EmbeddedWebData.generated.swift

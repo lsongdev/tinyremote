@@ -90,13 +90,19 @@ actor HostHTTPServer {
     private let pacer: HTTPTransferPacer
     private var directListener: TailHTTPServer?
     private var directTask: Task<Void, Never>?
+    #if !TAILREMOTE_HOST_ONLY
     private let directAdvertiser = DirectNetworkAdvertiser()
+    #endif
+    private let directBindHost: String
+    private let advertiseDirect: Bool
+    let allowURLToken: Bool
     var directConfig = DirectNetworkConfig()
     private var directBoundPort: UInt16 = 0
     private var directGeneration: UInt64 = 0
     var authFailures: [String: [Date]] = [:]
+    var hostAuthorization: HostAuthorization?
 
-    private let webRoot: URL
+    private let webRoot: URL?
     private let handler: Handler
     private let createUpload: UploadCreator
     private let downloadLookup: DownloadLookup
@@ -146,20 +152,34 @@ actor HostHTTPServer {
     }
 
     init(
-        webRoot: URL,
-        port: UInt16 = TSAccess.localPort,
+        webRoot: URL?,
+        port: UInt16 = 17581,
+        directBindHost: String = "0.0.0.0",
+        advertiseDirect: Bool = true,
+        allowURLToken: Bool = true,
         handler: @escaping Handler,
         createUpload: @escaping UploadCreator,
         downloadLookup: @escaping DownloadLookup,
         appleTouchIconProvider: (@Sendable () -> Data?)? = nil,
         pacer: HTTPTransferPacer = .shared,
         tailscaleProxyVerifier: @escaping TailscaleProxyVerifier = {
+            #if TAILREMOTE_HOST_ONLY
+            false
+            #else
             TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
+            #endif
         },
         localKey: String = LocalKeyStore.generateKey(),
         localKeyURL: URL? = nil
     ) {
         self.pacer = pacer
+        self.directBindHost = directBindHost
+        self.advertiseDirect = advertiseDirect
+        #if TAILREMOTE_HOST_ONLY
+        self.allowURLToken = false
+        #else
+        self.allowURLToken = allowURLToken
+        #endif
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
         self.webRoot = webRoot
         self.handler = handler
@@ -183,10 +203,13 @@ actor HostHTTPServer {
     }
 
     private func syncAdvertiser() {
+        #if !TAILREMOTE_HOST_ONLY
+        guard advertiseDirect else { return }
         directAdvertiser.sync(
             remoteURL: remoteAvailable ? remoteOrigin : nil,
             directPort: directConfig.enabled ? directBoundPort : nil
         )
+        #endif
     }
     func waitUntilListening() async throws { try await listener.waitUntilListening() }
 
@@ -253,7 +276,7 @@ actor HostHTTPServer {
         }
 
         // Start the new listener before stopping the existing one.
-        let newServer = TailHTTPServer(host: "0.0.0.0", port: config.port, reuse: true, pacer: pacer)
+        let newServer = TailHTTPServer(host: directBindHost, port: config.port, reuse: true, pacer: pacer)
         let newTask = Task {
             do { try await newServer.run { request in await self.httpResponseDirect(to: request) } }
             catch is CancellationError { }
@@ -307,6 +330,9 @@ actor HostHTTPServer {
     // MARK: - Loopback & Tailscale Serve Handler
 
     private func httpResponse(to request: HTTPRequest) async -> HostResponse {
+        #if TAILREMOTE_HOST_ONLY
+        return .error("Direct access required.", status: 403)
+        #else
         let headers = request.headers
         // Serve passes the original authority. Never accept a public Funnel request.
         guard headers["tailscale-funnel-request"] == nil,
@@ -341,6 +367,7 @@ actor HostHTTPServer {
         let clientIP = headers["x-forwarded-for"]?.split(separator: ",").last?
             .trimmingCharacters(in: .whitespaces)
         return await response(to: request, local: local, direct: false, origin: origin, clientIP: clientIP, hostHeader: host)
+        #endif
     }
 
     func originMatches(_ actual: String?, expected: String) -> Bool {
@@ -523,8 +550,14 @@ actor HostHTTPServer {
         guard let resource = Self.staticResource(for: request.path) else {
             return .error("Not found.", status: 404)
         }
-        let url = webRoot.appendingPathComponent(resource.file)
-        if let body = try? await HTTPFileIO.run({ try Data(contentsOf: url) }) {
+        let body: Data?
+        if let webRoot {
+            let url = webRoot.appendingPathComponent(resource.file)
+            body = try? await HTTPFileIO.run { try Data(contentsOf: url) }
+        } else {
+            body = EmbeddedWebAssets.read(resource.file)
+        }
+        if let body {
             if resource.file == "index.html", request.method == "GET", inlineStatus,
                let statusResp = try? await handler(HostRequest(
                    method: "GET",

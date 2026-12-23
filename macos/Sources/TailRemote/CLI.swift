@@ -63,6 +63,7 @@ enum TailRemoteCLI {
 
         Usage:
           tailremote                         Open the TailRemote desktop window
+          tailremote serve --help            Run the standalone authenticated host
           tailremote start [--headless]      Launch host in background and wait until ready
           tailremote stop                    Stop the running TailRemote host
           tailremote status                  Show host status, URL, displays, and online peers
