@@ -107,9 +107,13 @@ void tr_input_x11_move(tr_input_x11_t *in, double x, double y) {
         }
         if (monitors) XRRFreeMonitors(monitors);
     }
+    /* The remote viewer supplies an absolute pixel position, independent of
+       pointer acceleration or XTEST device valuator scaling. Warp to the
+       selected root-window coordinate; XTEST remains used for keys/buttons. */
     if (width > 0 && height > 0)
-        XTestFakeMotionEvent(d, screen, ox + (int)lround(x * (width - 1)),
-                             oy + (int)lround(y * (height - 1)), CurrentTime);
+        XWarpPointer(d, None, root, 0, 0, 0, 0,
+                     ox + (int)lround(x * (width - 1)),
+                     oy + (int)lround(y * (height - 1)));
     XFlush(d);
     pthread_mutex_unlock(&in->lock);
 }
