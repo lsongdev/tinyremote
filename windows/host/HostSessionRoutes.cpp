@@ -1,7 +1,9 @@
 #include "transfer/DropTargetProbe.h"
 #include "HostInternal.h"
 #include "I18n.h"
+#ifndef TAILREMOTE_HOST_ONLY
 #include "Service.h"
+#endif
 #include "WinFs.h"
 #include <objbase.h>
 #include <algorithm>
@@ -86,11 +88,15 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     auto& local = state.local;
     auto& available = state.available;
     auto& mutex = state.mutex;
+#ifndef TAILREMOTE_HOST_ONLY
     auto& net = state.net;
+#endif
     auto& rtc = state.rtc;
     auto& transfer = state.transfer;
     auto& sessions = state.sessions;
+#ifndef TAILREMOTE_HOST_ONLY
     auto& directCfg = state.directCfg;
+#endif
     auto& lastSessionError = state.lastSessionError;
     auto& lastSessionErrorAtMs = state.lastSessionErrorAtMs;
     auto& idleSince = state.idleSince;
@@ -126,7 +132,9 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Post("/api/control-state", control);
     srv.Post("/api/offer", [&, isDirect, ownerOf](const Req& r, Res& res){
         if (!isDirect && !test && local(r)) return replyError(res, "Open TailRemote from another tailnet device", 403);
+#ifndef TAILREMOTE_HOST_ONLY
         if (!test) wakeDisplay();
+#endif
         auto offerDoc = parseBody(r.body);
         if (!offerDoc) return replyError(res, "Invalid JSON body", 400);
         auto offer = offerDoc.root();
@@ -166,6 +174,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         {
             std::lock_guard lock(mutex);
             if (survivingSessions() >= 8) return replyError(res, "Host session limit reached", 429);
+#ifdef TAILREMOTE_HOST_ONLY
+            if (!standaloneCookieValidLocked(r, state)) {
+                return replyError(res, "Authentication required.", 401);
+            }
+            ip = state.bindAddress;
+#else
             if (isDirect) {
                 if (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token)) {
                     return replyError(res, "Authentication required.", 401);
@@ -180,6 +194,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                         if (address == owner) dns = peer.dns;
                 }
             }
+#endif
             auto outputs=available();
             auto d=std::find_if(outputs.begin(),outputs.end(),[&](const auto& display){return display.id==displayID;});
             if(d==outputs.end()) return replyError(res, "Display unavailable", 404);
@@ -197,7 +212,11 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (survivingSessions() >= 8) {
                 rejectStatus = 429;
                 rejectMsg = "Host session limit reached";
+#ifdef TAILREMOTE_HOST_ONLY
+            } else if (!standaloneCookieValidLocked(r, state)) {
+#else
             } else if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
+#endif
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
@@ -219,6 +238,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
             return replyError(res, msg, 400);
         };
+#ifndef TAILREMOTE_HOST_ONLY
         if (!isDirect && !test && reverseActive(dns, offer.boolean("switchDirection",false))) {
             std::lock_guard lock(mutex);
             sessions.erase(key);
@@ -226,6 +246,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             doc.root().set("code", "reverse-control").set("error", "The other desktop is controlling this one.");
             return reply(res, doc, 409);
         }
+#endif
         {
             std::lock_guard lock(mutex);
             if (!sessions.contains(key)) return replyError(res, "Session closed", 404);
@@ -257,7 +278,11 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         std::vector<std::shared_ptr<Session>> displaced;
         {
             std::lock_guard lock(mutex);
+#ifdef TAILREMOTE_HOST_ONLY
+            if (!standaloneCookieValidLocked(r, state)) {
+#else
             if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
+#endif
                 sessions.erase(key);
                 return replyError(res, "Authentication required.", 401);
             }
@@ -295,11 +320,16 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             auto i = sessions.find(r.segment);
             if (i == sessions.end() || i->second.owner != ownerOf(r)) return replyError(res, "Session closed", 404);
             session = i->second.session;
+#ifdef TAILREMOTE_HOST_ONLY
+            ip = state.bindAddress;
+            sessDirect = true;
+#else
             ip = i->second.hostIP.empty() ? net.ip : i->second.hostIP;
             sessDirect = i->second.direct;
             if (!sessDirect) {
                 networkPath = lookupPeerNetworkInfo(net.peers, i->second.owner).networkPath;
             }
+#endif
             if (r.method == "DELETE") {
                 recordSessionDiagLocked(state, session->diagnostics());
                 sessions.erase(i);

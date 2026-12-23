@@ -18,6 +18,9 @@ endfunction()
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(TAILREMOTE_BUILD_STANDALONE "Build the standalone console host" OFF)
+option(TAILREMOTE_EMBED_WEB "Embed Web assets in standalone Windows host" ON)
+
 if(MSVC)
   foreach(_flag_var CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_DEBUG CMAKE_CXX_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_MINSIZEREL)
     string(REGEX REPLACE "(^| )[/-]EH[ascr-]+" "" ${_flag_var} "${${_flag_var}}")
@@ -25,7 +28,7 @@ if(MSVC)
   foreach(_flag_var CMAKE_C_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELEASE)
     string(REGEX REPLACE "(^| )[/-]Ob[0-9]" "" ${_flag_var} "${${_flag_var}}")
   endforeach()
-  set(_tv_is_mixed_target "$<OR:$<STREQUAL:$<TARGET_PROPERTY:NAME>,media>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,rtc>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,tailrtc>>")
+  set(_tv_is_mixed_target "$<OR:$<STREQUAL:$<TARGET_PROPERTY:NAME>,media>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,rtc>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,media_standalone>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,rtc_standalone>,$<STREQUAL:$<TARGET_PROPERTY:NAME>,tailrtc>>")
   set(_tv_is_setup_target "$<STREQUAL:$<TARGET_PROPERTY:NAME>,TailRemote.Setup>")
   add_compile_options(
     $<$<CONFIG:Release>:/O1>
@@ -56,9 +59,8 @@ if(MSVC)
 endif()
 
 add_library(noeh_stubs OBJECT host/NoEhStubs.cpp)
-add_library(media STATIC
+set(TV_MEDIA_CORE
   host/media/SehGuard.c
-  host/media/WgcTrayBridge.cpp
   host/media/Desktop.cpp
   host/media/DesktopCapture.cpp
   host/media/DesktopColor.cpp
@@ -67,19 +69,28 @@ add_library(media STATIC
   host/media/EncoderFrame.cpp
   host/media/EncoderSelection.cpp
 )
-target_sources(media INTERFACE $<TARGET_OBJECTS:noeh_stubs>)
-target_include_directories(media PUBLIC host host/json)
-target_compile_definitions(media PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-if(MSVC)
-  target_link_options(media PUBLIC $<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib>)
+add_library(media STATIC ${TV_MEDIA_CORE} host/media/WgcTrayBridge.cpp)
+function(tv_configure_media target)
+  target_sources(${target} INTERFACE $<TARGET_OBJECTS:noeh_stubs>)
+  target_include_directories(${target} PUBLIC host host/json)
+  target_compile_definitions(${target} PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+  if(MSVC)
+    target_link_options(${target} PUBLIC $<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib>)
+  endif()
+  target_link_libraries(${target} PUBLIC $<$<NOT:$<CONFIG:Debug>>:ucrt.lib> advapi32 d3d11 d3dcompiler dxgi shcore windowsapp mfplat mfuuid ole32 oleaut32 winmm)
+endfunction()
+tv_configure_media(media)
+if(TAILREMOTE_BUILD_STANDALONE)
+  add_library(media_standalone STATIC EXCLUDE_FROM_ALL ${TV_MEDIA_CORE} host/media/WgcStandalone.cpp)
+  tv_configure_media(media_standalone)
+  target_compile_definitions(media_standalone PRIVATE TAILREMOTE_HOST_ONLY=1)
 endif()
-target_link_libraries(media PUBLIC $<$<NOT:$<CONFIG:Debug>>:ucrt.lib> advapi32 d3d11 d3dcompiler dxgi shcore windowsapp mfplat mfuuid ole32 oleaut32 winmm)
 
 set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
-add_library(rtc STATIC
+set(TV_RTC_CORE
   host/json/Json.cpp
   host/rtc/Input.cpp
   host/rtc/RtcMedia.cpp
@@ -87,12 +98,21 @@ add_library(rtc STATIC
   host/rtc/Loopback.cpp
   ../shared/TailOpus.c
 )
-target_include_directories(rtc PRIVATE ../shared)
-set_target_properties(rtc PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-target_compile_definitions(rtc PUBLIC _WIN32_WINNT=0x0A00)
-target_compile_options(rtc PUBLIC /utf-8)
-target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi
-  ole32 oleaut32 crypt32 bcrypt advapi32 shell32 user32 gdi32 shlwapi uuid mf mfplat mfuuid d3dcompiler dwmapi winmm wtsapi32)
+add_library(rtc STATIC ${TV_RTC_CORE})
+function(tv_configure_rtc target media_target)
+  target_include_directories(${target} PRIVATE ../shared)
+  set_target_properties(${target} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_compile_definitions(${target} PUBLIC _WIN32_WINNT=0x0A00)
+  target_compile_options(${target} PUBLIC /utf-8)
+  target_link_libraries(${target} PUBLIC ${media_target} tailrtc ws2_32 iphlpapi
+    ole32 oleaut32 crypt32 bcrypt advapi32 shell32 user32 gdi32 shlwapi uuid mf mfplat mfuuid d3dcompiler dwmapi winmm wtsapi32)
+endfunction()
+tv_configure_rtc(rtc media)
+if(TAILREMOTE_BUILD_STANDALONE)
+  add_library(rtc_standalone STATIC EXCLUDE_FROM_ALL ${TV_RTC_CORE})
+  tv_configure_rtc(rtc_standalone media_standalone)
+  target_compile_definitions(rtc_standalone PRIVATE TAILREMOTE_HOST_ONLY=1)
+endif()
 
 if(MSVC)
   # Keep /Ob1 on hot per-frame / per-packet TUs; compile cold control-plane TUs with /Ob0 for size.
@@ -101,7 +121,10 @@ if(MSVC)
     tailrtc_crypto.c tailrtc_send.c
     srtp_wrap.c rtp_rtcp.c bwe.c tailrtc_media.c tailrtc_transport.c sctp_data.c
   )
-  foreach(_tgt media rtc tailrtc)
+  foreach(_tgt media rtc tailrtc media_standalone rtc_standalone)
+    if(NOT TARGET ${_tgt})
+      continue()
+    endif()
     get_target_property(_src_dir ${_tgt} SOURCE_DIR)
     get_target_property(_srcs ${_tgt} SOURCES)
     foreach(_src IN LISTS _srcs)
@@ -154,6 +177,46 @@ add_library(host STATIC
   host/VirtualDisplayPackage.cpp
 )
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
+
+# Foreground host links only the media / RTC / HTTP / transfer core; no
+# Tailnet, service, installer, peer discovery, settings UI or updater sources.
+if(TAILREMOTE_BUILD_STANDALONE)
+  add_executable(tailremoted EXCLUDE_FROM_ALL
+    host/StandaloneMain.cpp
+    host/HostSessionRoutes.cpp
+    host/TailHTTP.cpp
+    host/I18n.cpp
+    host/transfer/DropTargetProbe.cpp
+    host/transfer/Transfer.cpp
+    host/transfer/TransferClipboard.cpp
+    host/transfer/TransferClipboardBridge.cpp
+  )
+  tv_add_version_rc(tailremoted "TailRemote Host" "tailremoted" "tailremoted-windows-amd64.exe")
+  target_include_directories(tailremoted PRIVATE host host/json "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(tailremoted PRIVATE TAILREMOTE_HOST_ONLY=1)
+  target_link_libraries(tailremoted PRIVATE rtc_standalone windowscodecs)
+  if(TAILREMOTE_EMBED_WEB)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(TV_WEB_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../web")
+    file(GLOB_RECURSE TV_WEB_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false "${TV_WEB_ROOT}/*")
+    set(TV_WEB_RC "${CMAKE_CURRENT_BINARY_DIR}/standalone_web.generated.rc")
+    set(TV_WEB_HEADER "${CMAKE_CURRENT_BINARY_DIR}/standalone_web.generated.inc")
+    add_custom_command(OUTPUT "${TV_WEB_RC}" "${TV_WEB_HEADER}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed_web.py"
+        "${TV_WEB_ROOT}" "${TV_WEB_RC}" "${TV_WEB_HEADER}"
+      DEPENDS ${TV_WEB_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed_web.py"
+      COMMENT "Embedding native Windows web resources" VERBATIM)
+    add_custom_target(tailremoted_web_assets DEPENDS "${TV_WEB_RC}" "${TV_WEB_HEADER}")
+    add_dependencies(tailremoted tailremoted_web_assets)
+    target_sources(tailremoted PRIVATE "${TV_WEB_RC}" "${TV_WEB_HEADER}")
+    target_compile_definitions(tailremoted PRIVATE TAILREMOTE_EMBED_WEB=1)
+    # The resource compiler depends on image/script contents, not just RC
+    # manifest names. CMake regenerates this RC on every input asset change.
+    set_source_files_properties("${TV_WEB_RC}" PROPERTIES OBJECT_DEPENDS "${TV_WEB_FILES}")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/host/StandaloneMain.cpp"
+      PROPERTIES OBJECT_DEPENDS "${TV_WEB_HEADER}")
+  endif()
+endif()
 
 add_executable(TailRemote WIN32
   host/Main.cpp
@@ -210,6 +273,10 @@ endif()
 option(TAILREMOTE_BUILD_TESTS "Build Windows unit tests" OFF)
 if(TAILREMOTE_BUILD_TESTS)
   enable_testing()
+
+  add_executable(test_standalone_policy tests/test_standalone_policy.cpp)
+  target_include_directories(test_standalone_policy PRIVATE host)
+  add_test(NAME test_standalone_policy COMMAND test_standalone_policy)
 
   add_executable(test_json tests/test_json.cpp host/json/Json.cpp)
   target_include_directories(test_json PRIVATE host host/json)

@@ -26,3 +26,37 @@ ctest --test-dir "$env:LOCALAPPDATA\TailRemoteBuild\build-x64" -C Release --outp
 Pass `-HttpTests` to build `tailremote-http-test.exe` for the raw TCP HTTP contract suite in `tests/windows/test_http_contract.py`.
 
 To run the native Win32 panel UI smoke test in an interactive Windows session, run `tests/gui/windows_ui_smoke.ps1`.
+
+## Standalone foreground host
+
+From repository root on Windows with Visual Studio C++ tools, Windows SDK, CMake
+and Python 3 installed, build the independent console executable:
+
+```powershell
+./windows/build.ps1 -HostOnly -UnitTests
+```
+
+The output is `build/tailremoted-windows-amd64.exe`, with Web resources embedded
+as native PE resources. It does not require an adjacent Web directory or the
+legacy tray app, and does not install a service, firewall rule, or virtual
+display driver. The old desktop build is unchanged.
+
+```powershell
+./build/tailremoted-windows-amd64.exe --token-file C:\path\to\token.txt
+./build/tailremoted-windows-amd64.exe --listen 192.168.1.10 --port 7444 --token-file C:\path\to\token.txt
+```
+
+Default listener: `127.0.0.1:7444`. Use only loopback or an explicit private
+IPv4 address (including VPN addresses). Provide a random URL-safe token of
+32–256 characters via `--token-file` (preferred), `--token`, or
+`TAILREMOTE_TOKEN`. Signaling is HTTP, so use it locally or via a trusted
+encrypted VPN, never on the public Internet. Ctrl+C stops the foreground host.
+The browser submits the token to the authentication endpoint; the returned
+opaque cookie expires after 24 hours, and restart invalidates all sessions.
+There is no URL-token shortcut.
+
+The native host uses the existing interactive-session Windows capture,
+hardware/software encoding, keyboard/mouse, and file/clipboard routes.
+Privileged remote unlock/SAS, virtual display setup, Tailscale orchestration,
+peer discovery, system tray, and automated updates are not included. Use
+`--web-root DIR` to override the embedded assets for development.

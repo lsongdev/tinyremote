@@ -1,6 +1,8 @@
 #include "Session.h"
 #include "media/TimerResolution.h"
+#ifndef TAILREMOTE_HOST_ONLY
 #include "Service.h"
+#endif
 #include "TailHTTP.h"
 #include <objbase.h>
 #include <algorithm>
@@ -181,7 +183,12 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
             if (self->lastSasReqMs_.compare_exchange_weak(
                     prev, next, std::memory_order_acq_rel, std::memory_order_relaxed)) {
                 self->input_.release();
+#ifdef TAILREMOTE_HOST_ONLY
+                // Foreground host has no privileged secure-attention service.
+                const bool ok = false;
+#else
                 const bool ok = triggerRemoteSas();
+#endif
                 const uint8_t frame[2] = {0x14u, ok ? uint8_t{1} : uint8_t{0}};
                 self->sendBinary(frame, sizeof(frame));
                 break;
