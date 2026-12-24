@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Loopback-only smoke test for the standalone host; never creates a media session."""
+"""Loopback-only standalone host smoke test; never creates a media session.
+
+Pass --virtual-display on a logged-in Mac to temporarily create/resize/delete
+a portrait virtual monitor. This is opt-in because it changes display topology.
+"""
 import json
 import os
 import pathlib
@@ -16,6 +20,7 @@ from urllib.parse import quote
 
 root = pathlib.Path(__file__).resolve().parents[2]
 binary = pathlib.Path(sys.argv[1]).resolve()
+virtual_test = '--virtual-display' in sys.argv[2:]
 # Exercise the distributed executable directly, including automatic sibling web assets.
 standalone = binary.name == 'tinyremoted' or binary.name.startswith('tinyremoted-')
 base = [str(binary)] if standalone or (binary.parent / 'web' / 'index.html').is_file() else [str(binary), 'serve', '--web-root', str(root / 'web')]
@@ -45,7 +50,7 @@ url = f'http://127.0.0.1:{port}'
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def request(path, data=None, cookie=None, origin=None):
+def request(path, data=None, cookie=None, origin=None, method=None):
     headers = {}
     if data is not None:
         headers['Content-Type'] = 'application/json'
@@ -53,7 +58,7 @@ def request(path, data=None, cookie=None, origin=None):
         headers['Cookie'] = cookie
     if origin:
         headers['Origin'] = origin
-    req = urllib.request.Request(url + path, headers=headers,
+    req = urllib.request.Request(url + path, headers=headers, method=method,
                                  data=None if data is None else json.dumps(data).encode())
     try:
         with opener.open(req, timeout=3) as response:
@@ -63,6 +68,9 @@ def request(path, data=None, cookie=None, origin=None):
 
 
 with tempfile.TemporaryDirectory() as tempdir:
+    if virtual_test:
+        # Keep the test Host's display settings separate from the real service.
+        env.update(HOME=tempdir, CFFIXED_USER_HOME=tempdir)
     path = pathlib.Path(tempdir) / 'token'
     path.write_text(token + '\n')
     path.chmod(0o600)
@@ -102,6 +110,34 @@ with tempfile.TemporaryDirectory() as tempdir:
             assert not state['launchAtLogin']
             assert request('/api/update/install', {}, cookie=cookie, origin=url)[0] == 403
             assert request('/api/peers', cookie=cookie)[0] == 403
+            if virtual_test:
+                physical = {d['id']: (d['width'], d['height']) for d in state['displays'] if not d['isVirtual']}
+                status, _, body = request('/api/displays', {'width': 640, 'height': 1292, 'hiDPI': True},
+                                          cookie=cookie, origin=url)
+                assert status == 200, body
+                virtual = json.loads(body)
+                try:
+                    assert virtual['isVirtual']
+                    assert (virtual['width'], virtual['height'], virtual['pixelWidth'], virtual['pixelHeight']) == (640, 1292, 1280, 2584)
+                    status, _, body = request('/api/displays/' + virtual['id'] + '/mode',
+                                              {'width': 1292, 'height': 640, 'hiDPI': True},
+                                              cookie=cookie, origin=url)
+                    assert status == 200, body
+                    resized = json.loads(body)
+                    assert (resized['width'], resized['height'], resized['pixelWidth'], resized['pixelHeight']) == (1292, 640, 2584, 1280)
+                finally:
+                    assert request('/api/displays/' + virtual['id'], cookie=cookie, origin=url, method='DELETE')[0] == 200
+                # WindowServer removes the disconnected monitor asynchronously.
+                for _ in range(30):
+                    status, _, body = request('/api/status', cookie=cookie)
+                    assert status == 200
+                    displays = json.loads(body)['displays']
+                    if all(not d['isVirtual'] for d in displays) and {d['id']: (d['width'], d['height']) for d in displays} == physical:
+                        break
+                    time.sleep(.1)
+                else:
+                    raise AssertionError('physical display geometry was not restored')
+                print('Virtual display portrait, landscape, deletion and physical display restoration passed')
             assert request('/api/auth', {'token': token}, origin=url)[0] == 200
             for _ in range(5):
                 assert request('/api/auth', {'token': 'bad-test'}, origin=url)[0] == 401

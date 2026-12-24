@@ -1,4 +1,5 @@
 import Darwin
+import AppKit
 import Foundation
 
 /// Foreground direct host. No AppDelegate, login item, Tailscale orchestration,
@@ -181,6 +182,11 @@ enum StandaloneHost {
                 exit(1)
             }
         }
-        withExtendedLifetime(signals) { dispatchMain() }
+        // WindowServer publishes virtual display modes through the AppKit event loop.
+        // Remain a background-only host without windows or a Dock item.
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        withExtendedLifetime(signals) { app.run() }
+        exit(0)
     }
 }
