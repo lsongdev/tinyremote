@@ -87,17 +87,17 @@ if [[ "$host_only" == "1" ]]; then
     python3 ../scripts/minify-web.py "$web_stage"
     python3 ../scripts/embed-web-swift.py "$web_stage" Sources/TailRemote/EmbeddedWebData.generated.swift
     scratch="$PWD/.build/host-scratch"
-    swift build --scratch-path "$scratch" -c "$configuration" --arch "$arch" --product tailremote-host "${build_flags[@]}"
+    swift build --scratch-path "$scratch" -c "$configuration" --arch "$arch" --product tinyremoted "${build_flags[@]}"
     products=$(swift build --scratch-path "$scratch" -c "$configuration" --arch "$arch" --show-bin-path)
     dist="$PWD/.build/host-dist"
     mkdir -p "$dist"
-    cp "$products/tailremote-host" "$dist/tailremote-host"
+    cp "$products/tinyremoted" "$dist/tinyremoted"
     if [[ "$configuration" == "release" ]]; then
-        strip -N "$dist/tailremote-host"
+        strip -N "$dist/tinyremoted"
     fi
-    codesign --force --sign "${SIGN_IDENTITY:--}" "$dist/tailremote-host"
-    codesign --verify --strict "$dist/tailremote-host"
-    printf '%s\n' "$dist/tailremote-host"
+    codesign --force --sign "${SIGN_IDENTITY:--}" "$dist/tinyremoted"
+    codesign --verify --strict "$dist/tinyremoted"
+    printf '%s\n' "$dist/tinyremoted"
     exit 0
 fi
 unset TAILREMOTE_HOST_ONLY TAILREMOTE_EMBED_WEB

@@ -22,17 +22,17 @@ macos:
 	./tailrtc/scripts/build_mbedtls_min.sh
 	./macos/build.sh --host --release
 	mkdir -p $(OUT)
-	@set -e; tmp=$$(mktemp $(OUT)/.tailremoted-darwin-$(ARCH).XXXXXX); trap 'rm -f "$$tmp"' EXIT; cp macos/.build/host-dist/tailremote-host "$$tmp"; chmod 755 "$$tmp"; mv -f "$$tmp" $(OUT)/tailremoted-darwin-$(ARCH)
+	@set -e; tmp=$$(mktemp $(OUT)/.tinyremoted-darwin-$(ARCH).XXXXXX); trap 'rm -f "$$tmp"' EXIT; cp macos/.build/host-dist/tinyremoted "$$tmp"; chmod 755 "$$tmp"; mv -f "$$tmp" $(OUT)/tinyremoted-darwin-$(ARCH)
 	cp LICENSE THIRD_PARTY_LICENSES.md $(OUT)/
-	@echo 'Built $(OUT)/tailremoted-darwin-$(ARCH)'
+	@echo 'Built $(OUT)/tinyremoted-darwin-$(ARCH)'
 
 linux:
 	cmake -S linux -B $(LINUX_BUILD) -DCMAKE_BUILD_TYPE=Release -DTAILREMOTE_EMBED_WEB=ON $(CMAKE_ARGS)
-	cmake --build $(LINUX_BUILD) --target tailremoted --parallel
+	cmake --build $(LINUX_BUILD) --target tinyremoted --parallel
 	mkdir -p $(OUT)
-	@set -e; tmp=$$(mktemp $(OUT)/.tailremoted-linux-$(ARCH).XXXXXX); trap 'rm -f "$$tmp"' EXIT; cp $(LINUX_BUILD)/tailremoted "$$tmp"; chmod 755 "$$tmp"; mv -f "$$tmp" $(OUT)/tailremoted-linux-$(ARCH)
+	@set -e; tmp=$$(mktemp $(OUT)/.tinyremoted-linux-$(ARCH).XXXXXX); trap 'rm -f "$$tmp"' EXIT; cp $(LINUX_BUILD)/tinyremoted "$$tmp"; chmod 755 "$$tmp"; mv -f "$$tmp" $(OUT)/tinyremoted-linux-$(ARCH)
 	cp LICENSE THIRD_PARTY_LICENSES.md $(OUT)/
-	@echo 'Built $(OUT)/tailremoted-linux-$(ARCH)'
+	@echo 'Built $(OUT)/tinyremoted-linux-$(ARCH)'
 
 clean:
 	rm -rf $(OUT) $(LINUX_BUILD) macos/.build/host-scratch macos/.build/host-dist macos/.build/host-web

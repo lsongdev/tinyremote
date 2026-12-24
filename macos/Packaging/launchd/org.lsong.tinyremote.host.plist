@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.lsong.tinyremote.host</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Library/Application Support/TinyRemote/tinyremoted</string>
+        <string>serve</string>
+        <string>--listen</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>7444</string>
+        <string>--token-file</string>
+        <string>TOKEN_FILE</string>
+        <string>--no-permission-prompt</string>
+    </array>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>HOST_LOG</string>
+    <key>StandardErrorPath</key>
+    <string>HOST_LOG</string>
+</dict>
+</plist>

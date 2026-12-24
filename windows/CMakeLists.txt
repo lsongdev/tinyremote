@@ -181,7 +181,7 @@ target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi
 # Foreground host links only the media / RTC / HTTP / transfer core; no
 # Tailnet, service, installer, peer discovery, settings UI or updater sources.
 if(TAILREMOTE_BUILD_STANDALONE)
-  add_executable(tailremoted EXCLUDE_FROM_ALL
+  add_executable(tinyremoted EXCLUDE_FROM_ALL
     host/StandaloneMain.cpp
     host/HostSessionRoutes.cpp
     host/TailHTTP.cpp
@@ -191,10 +191,10 @@ if(TAILREMOTE_BUILD_STANDALONE)
     host/transfer/TransferClipboard.cpp
     host/transfer/TransferClipboardBridge.cpp
   )
-  tv_add_version_rc(tailremoted "TailRemote Host" "tailremoted" "tailremoted-windows-amd64.exe")
-  target_include_directories(tailremoted PRIVATE host host/json "${CMAKE_CURRENT_BINARY_DIR}")
-  target_compile_definitions(tailremoted PRIVATE TAILREMOTE_HOST_ONLY=1)
-  target_link_libraries(tailremoted PRIVATE rtc_standalone windowscodecs)
+  tv_add_version_rc(tinyremoted "TinyRemote Host" "tinyremoted" "tinyremoted-windows-amd64.exe")
+  target_include_directories(tinyremoted PRIVATE host host/json "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(tinyremoted PRIVATE TAILREMOTE_HOST_ONLY=1)
+  target_link_libraries(tinyremoted PRIVATE rtc_standalone windowscodecs)
   if(TAILREMOTE_EMBED_WEB)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(TV_WEB_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../web")
@@ -206,10 +206,10 @@ if(TAILREMOTE_BUILD_STANDALONE)
         "${TV_WEB_ROOT}" "${TV_WEB_RC}" "${TV_WEB_HEADER}"
       DEPENDS ${TV_WEB_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed_web.py"
       COMMENT "Embedding native Windows web resources" VERBATIM)
-    add_custom_target(tailremoted_web_assets DEPENDS "${TV_WEB_RC}" "${TV_WEB_HEADER}")
-    add_dependencies(tailremoted tailremoted_web_assets)
-    target_sources(tailremoted PRIVATE "${TV_WEB_RC}" "${TV_WEB_HEADER}")
-    target_compile_definitions(tailremoted PRIVATE TAILREMOTE_EMBED_WEB=1)
+    add_custom_target(tinyremoted_web_assets DEPENDS "${TV_WEB_RC}" "${TV_WEB_HEADER}")
+    add_dependencies(tinyremoted tinyremoted_web_assets)
+    target_sources(tinyremoted PRIVATE "${TV_WEB_RC}" "${TV_WEB_HEADER}")
+    target_compile_definitions(tinyremoted PRIVATE TAILREMOTE_EMBED_WEB=1)
     # The resource compiler depends on image/script contents, not just RC
     # manifest names. CMake regenerates this RC on every input asset change.
     set_source_files_properties("${TV_WEB_RC}" PROPERTIES OBJECT_DEPENDS "${TV_WEB_FILES}")

@@ -13,6 +13,7 @@ on:
       - 'tests/e2e/smoke/*'
       - 'tests/linux/test_tailhttp_contract.py'
       - 'tests/macos/test_release_contract.py'
+      - 'tests/macos/test_service_plan.py'
       - 'tailrtc/**'
       - 'linux/**'
       - 'macos/**'
@@ -281,3 +282,6 @@ jobs:
 
       - name: Run macOS release contract tests
         run: python3 -m unittest -v tests/macos/test_release_contract.py
+
+      - name: Validate launchd service plans without installing jobs
+        run: python3 tests/macos/test_service_plan.py

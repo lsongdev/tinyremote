@@ -12,15 +12,17 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 
 root = pathlib.Path(__file__).resolve().parents[2]
 binary = pathlib.Path(sys.argv[1]).resolve()
 # Exercise the distributed executable directly, including automatic sibling web assets.
-base = [str(binary)] if binary.name.startswith('tailremoted-') or (binary.parent / 'web' / 'index.html').is_file() else [str(binary), 'serve', '--web-root', str(root / 'web')]
+standalone = binary.name == 'tinyremoted' or binary.name.startswith('tinyremoted-')
+base = [str(binary)] if standalone or (binary.parent / 'web' / 'index.html').is_file() else [str(binary), 'serve', '--web-root', str(root / 'web')]
 env = dict(os.environ)
 env.pop('TAILREMOTE_TOKEN', None)
 # Exercise only help and rejection paths; never start the privileged input helper.
-if binary.name.startswith('tailremoted-'):
+if standalone:
     result = subprocess.run([str(binary), 'input', '--help'], env=env, capture_output=True, timeout=5)
     assert result.returncode == 0 and b'input' in result.stdout
     result = subprocess.run([str(binary), 'input', '--unexpected'], env=env, capture_output=True, timeout=5)
@@ -28,10 +30,10 @@ if binary.name.startswith('tailremoted-'):
     if os.geteuid() != 0:
         result = subprocess.run([str(binary), 'input'], env=env, capture_output=True, timeout=5)
         assert result.returncode == 1 and b'administrator authorization' in result.stderr
-token = secrets.token_hex(32)
-check = subprocess.run(base[:1] + ([] if binary.name.startswith('tailremoted-') else ['serve']) + ['permissions', '--check'], env=env, capture_output=True, timeout=5)
+token = secrets.token_hex(2) + '@.!+'
+check = subprocess.run(base[:1] + ([] if standalone else ['serve']) + ['permissions', '--check'], env=env, capture_output=True, timeout=5)
 assert check.returncode in (0, 1) and b'Screen capture:' in check.stdout and b'Keyboard and mouse:' in check.stdout
-for args in ([], ['--token', 'short'], ['--token', token, '--listen', '0.0.0.0'],
+for args in ([], ['--token', '1234567'], ['--token', 'abcd efgh'], ['--token', token, '--listen', '0.0.0.0'],
              ['--token', token, '--listen', '203.0.113.2']):
     result = subprocess.run(base + args, env=env, capture_output=True, timeout=5)
     assert result.returncode == 2, 'unsafe options accepted'
@@ -85,7 +87,7 @@ with tempfile.TemporaryDirectory() as tempdir:
             assert request('/api/offer', {}, origin=url)[0] == 401
             assert request('/api/auth', {'token': token}, origin='http://example.org')[0] == 403
             assert request('/api/auth', {'token': 'wrong'}, origin=url)[0] == 401
-            assert not request('/?token=' + token)[1].get('Set-Cookie')
+            assert not request('/?token=' + quote(token, safe=''))[1].get('Set-Cookie')
             status, headers, _ = request('/api/auth', {'token': token}, origin=url)
             assert status == 200
             cookie = headers['Set-Cookie']
@@ -100,6 +102,11 @@ with tempfile.TemporaryDirectory() as tempdir:
             assert not state['launchAtLogin']
             assert request('/api/update/install', {}, cookie=cookie, origin=url)[0] == 403
             assert request('/api/peers', cookie=cookie)[0] == 403
+            assert request('/api/auth', {'token': token}, origin=url)[0] == 200
+            for _ in range(5):
+                assert request('/api/auth', {'token': 'bad-test'}, origin=url)[0] == 401
+            status, headers, _ = request('/api/auth', {'token': token}, origin=url)
+            assert status == 429 and headers.get('Retry-After')
         finally:
             if proc.poll() is None:
                 proc.send_signal(signal.SIGTERM)

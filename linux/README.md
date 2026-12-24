@@ -76,11 +76,11 @@ Web resources are compressed and embedded in the executable by default (requires
 
 ## Standalone foreground host
 
-Run `make` at the repository root to build `build/tailremoted-linux-amd64` (or arm64). This target does not link the desktop panel, Tailscale management, peer discovery, mDNS, automatic updates, or notification shell. The older CMake `tailremote` target remains available for legacy desktop packages.
+Run `make` at the repository root to build `build/tinyremoted-linux-amd64` (or arm64). This target does not link the desktop panel, Tailscale management, peer discovery, mDNS, automatic updates, or notification shell. The older CMake `tailremote` target remains available for legacy desktop packages.
 
 ```sh
-tailremoted-linux-amd64 --token-file /path/to/token
-tailremoted-linux-amd64 --listen 192.168.1.10 --port 7444 --token-file /path/to/token
+tinyremoted-linux-amd64 --token-file /path/to/token
+tinyremoted-linux-amd64 --listen 192.168.1.10 --port 7444 --token-file /path/to/token
 ```
 
-The default listener is 127.0.0.1:7444. Supply a private IPv4 address explicitly for network access. The server requires a random URL-safe 32–256-character token, sourced from `--token-file` (preferred), `--token`, or `TAILREMOTE_TOKEN`. It never puts the configured token in a URL or browser cookie; successful login issues a random process-local cookie with a 24-hour lifetime. Restart invalidates those cookies. Use only on localhost or a trusted encrypted network; HTTP itself does not encrypt signaling. Stop the foreground process with Ctrl-C. Use `--web-root` for the optional explicit on-disk development override.
+The default listener is 127.0.0.1:7444. Supply a private IPv4 address explicitly for network access. The server requires a random 8–256-character token (printable ASCII, including punctuation, excluding spaces), sourced from `--token-file` (preferred), `--token`, or `TAILREMOTE_TOKEN`. It never puts the configured token in a URL or browser cookie; successful login issues a random process-local cookie with a 24-hour lifetime. Restart invalidates those cookies. Use only on localhost or a trusted encrypted network; HTTP itself does not encrypt signaling. Stop the foreground process with Ctrl-C. Use `--web-root` for the optional explicit on-disk development override.

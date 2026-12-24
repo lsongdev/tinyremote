@@ -29,7 +29,7 @@ jobs:
       - name: Verify the relocated binary with no Web directory
         shell: pwsh
         run: |
-          $exe = 'build/tailremoted-windows-amd64.exe'
+          $exe = 'build/tinyremoted-windows-amd64.exe'
           if (-not (Test-Path -LiteralPath $exe)) { throw "Missing standalone executable" }
           if (Test-Path -LiteralPath 'build/Web') { throw "Web resources must be embedded" }
           python windows/tests/test_standalone_host.py $exe web
@@ -37,9 +37,9 @@ jobs:
           Get-Item -LiteralPath $exe | Select-Object Name,Length
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: tailremoted-windows-amd64-unsigned
+          name: tinyremoted-windows-amd64-unsigned
           path: |
-            build/tailremoted-windows-amd64.exe
+            build/tinyremoted-windows-amd64.exe
             build/LICENSE
             build/THIRD_PARTY_LICENSES.md
           if-no-files-found: error

@@ -340,15 +340,15 @@ enum PrivilegedInputDaemon {
 
     #if TAILREMOTE_HOST_ONLY
     static func runStandalone(_ args: [String]) -> Never {
-        let usage = "Usage: tailremoted input [--help]\nRuns only the local input helper; requires explicit administrator authorization."
+        let usage = "Usage: tinyremoted input [--help]\nRuns only the local input helper; requires explicit administrator authorization."
         if args == ["--help"] || args == ["-h"] { print(usage); exit(0) }
         guard args.isEmpty else { fputs(usage + "\n", stderr); exit(2) }
         guard geteuid() == 0 else {
-            fputs("tailremoted input: requires administrator authorization.\n", stderr)
+            fputs("tinyremoted input: requires administrator authorization.\n", stderr)
             exit(1)
         }
         guard trustedPeerRequirement != nil else {
-            fputs("tailremoted input: valid code signing identity required.\n", stderr)
+            fputs("tinyremoted input: valid code signing identity required.\n", stderr)
             exit(1)
         }
         run()

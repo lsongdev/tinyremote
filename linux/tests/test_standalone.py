@@ -14,7 +14,7 @@ import time
 
 BINARY = str(pathlib.Path(sys.argv[1]).resolve())
 WEB = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
-TOKEN = secrets.token_urlsafe(32)
+TOKEN = secrets.token_hex(4)
 
 
 def request(addr, port, path, method="GET", body=None, headers=None):
@@ -103,8 +103,8 @@ def authenticate(addr, port, token=TOKEN, origin=None):
 
 def rejects_cli(root):
     env = environment(root)
-    for args in ([], ["--token", "ABC123"], ["--token", "x" * 257],
-                 ["--token", "x" * 31 + "!"], ["--token", TOKEN, "--listen", "0.0.0.0"],
+    for args in ([], ["--token", "ABC1234"], ["--token", "x" * 257],
+                 ["--token", "x" * 15 + " " + "x" * 16], ["--token", TOKEN, "--listen", "0.0.0.0"],
                  ["--token", TOKEN, "--listen", "8.8.8.8"], ["--token", TOKEN, "--port", "1023"],
                  ["--token", TOKEN, "--port", "65536"], ["--token", TOKEN, "--port", "7444x"],
                  ["--token", TOKEN, "--token-file", "unused"], ["--token", TOKEN, "--web-root", "absent"]):
@@ -116,7 +116,7 @@ def rejects_cli(root):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="tailremoted-contract-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="tinyremoted-contract-") as tmp:
         root = pathlib.Path(tmp)
         marker = root / "management-executed"
         for executable in ("tailscale", "curl", "notify-send", "systemd-inhibit"):
@@ -177,9 +177,10 @@ def main():
         override = root / "dev-web"
         override.mkdir()
         (override / "index.html").write_text("<html>development override</html>")
-        with host(root, "arg", addr="127.0.0.2", override=override, token="x" * 256) as (addr, port):
+        long_token = "x" * 250 + '@.!+"\\'
+        with host(root, "arg", addr="127.0.0.2", override=override, token=long_token) as (addr, port):
             assert request(addr, port, "/")[2] == b"<html>development override</html>"
-            assert authenticate(addr, port, "x" * 256)
+            assert authenticate(addr, port, long_token)
             try:
                 request("127.0.0.1", port, "/")
             except OSError:

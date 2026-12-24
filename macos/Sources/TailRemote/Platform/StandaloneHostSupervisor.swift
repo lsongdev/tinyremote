@@ -10,7 +10,7 @@ import SystemConfiguration
 enum StandaloneHostSupervisor {
     static func run(_ options: [String]) -> Never {
         guard options.first != "permissions" else {
-            fputs("tailremoted: run permissions as the logged-in user, without sudo.\n", stderr)
+            fputs("tinyremoted: run permissions as the logged-in user, without sudo.\n", stderr)
             exit(2)
         }
         var consoleUID: uid_t = 0
@@ -19,7 +19,7 @@ enum StandaloneHostSupervisor {
               let user = SCDynamicStoreCopyConsoleUser(nil, &consoleUID, nil) as String?,
               user != "loginwindow", uid == consoleUID,
               let binary = Bundle.main.executablePath else {
-            fputs("tailremoted: start with sudo from the active desktop user's session.\n", stderr)
+            fputs("tinyremoted: start with sudo from the active desktop user's session.\n", stderr)
             exit(1)
         }
         let child = Process()

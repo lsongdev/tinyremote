@@ -36,19 +36,19 @@ and Python 3 installed, build the independent console executable:
 ./windows/build.ps1 -HostOnly -UnitTests
 ```
 
-The output is `build/tailremoted-windows-amd64.exe`, with Web resources embedded
+The output is `build/tinyremoted-windows-amd64.exe`, with Web resources embedded
 as native PE resources. It does not require an adjacent Web directory or the
 legacy tray app, and does not install a service, firewall rule, or virtual
 display driver. The old desktop build is unchanged.
 
 ```powershell
-./build/tailremoted-windows-amd64.exe --token-file C:\path\to\token.txt
-./build/tailremoted-windows-amd64.exe --listen 192.168.1.10 --port 7444 --token-file C:\path\to\token.txt
+./build/tinyremoted-windows-amd64.exe --token-file C:\path\to\token.txt
+./build/tinyremoted-windows-amd64.exe --listen 192.168.1.10 --port 7444 --token-file C:\path\to\token.txt
 ```
 
 Default listener: `127.0.0.1:7444`. Use only loopback or an explicit private
-IPv4 address (including VPN addresses). Provide a random URL-safe token of
-32–256 characters via `--token-file` (preferred), `--token`, or
+IPv4 address (including VPN addresses). Provide a random token of
+8–256 printable ASCII characters (including punctuation, excluding spaces) via `--token-file` (preferred), `--token`, or
 `TAILREMOTE_TOKEN`. Signaling is HTTP, so use it locally or via a trusted
 encrypted VPN, never on the public Internet. Ctrl+C stops the foreground host.
 The browser submits the token to the authentication endpoint; the returned

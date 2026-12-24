@@ -11,10 +11,9 @@
 namespace tv::standalone {
 
 inline bool validToken(std::string_view value) {
-    if (value.size() < 32 || value.size() > 256) return false;
+    if (value.size() < 8 || value.size() > 256) return false;
     for (unsigned char c : value) {
-        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
-            !(c >= '0' && c <= '9') && c != '-' && c != '_') return false;
+        if (c < 0x21 || c > 0x7e) return false;
     }
     return true;
 }

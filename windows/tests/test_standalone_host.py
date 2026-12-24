@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-TOKEN = secrets.token_urlsafe(40)
+TOKEN = secrets.token_hex(4)
 
 
 def req(port, path, method="GET", body=None, headers=None, address="127.0.0.1"):
@@ -98,8 +98,8 @@ def launch(binary, cwd, source, port=None, address="127.0.0.1", web=None, token=
 def invalid_options(binary, cwd):
     env = dict(os.environ)
     env.pop("TAILREMOTE_TOKEN", None)
-    for args in ([], ["--token", "123456"], ["--token", "x"*257],
-                 ["--token", "x"*31+"!"], ["--token", TOKEN, "--listen", "0.0.0.0"],
+    for args in ([], ["--token", "1234567"], ["--token", "x"*257],
+                 ["--token", "x"*15+" "+"x"*16], ["--token", TOKEN, "--listen", "0.0.0.0"],
                  ["--token", TOKEN, "--listen", "8.8.8.8"], ["--token", TOKEN, "--port", "1023"],
                  ["--token", TOKEN, "--port", "65536"], ["--token", TOKEN, "--port", "7444x"],
                  ["--token", TOKEN, "--token-file", "unused"],
@@ -112,7 +112,7 @@ def invalid_options(binary, cwd):
 
 
 def main(binary, web):
-    with tempfile.TemporaryDirectory(prefix="tailremoted-host-") as path:
+    with tempfile.TemporaryDirectory(prefix="tinyremoted-host-") as path:
         root = pathlib.Path(path)
         isolated = root / "relocated.exe"
         shutil.copyfile(binary, isolated)
@@ -172,9 +172,10 @@ def main(binary, web):
         override = cwd / "Web"
         override.mkdir()
         (override / "index.html").write_text("disk override", encoding="ascii")
-        with launch(isolated, cwd, "arg", token="x"*256) as next_port:
+        long_token = "x" * 250 + '@.!+"\\'
+        with launch(isolated, cwd, "arg", token=long_token) as next_port:
             assert req(next_port, "/")[2] == index
-            assert auth(next_port, "x"*256)
+            assert auth(next_port, long_token)
         with launch(isolated, cwd, "arg", web=override) as next_port:
             assert req(next_port, "/")[2] == b"disk override"
             assert req(next_port, "/style.css")[0] == 404

@@ -5,10 +5,14 @@
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "failure at line %d: %s\n", __LINE__, #c); return 1; } } while (false)
 int main() {
     using namespace tv::standalone;
+    CHECK(validToken(std::string(8, 'a')));
     CHECK(validToken(std::string(32, 'a')));
     CHECK(validToken(std::string(256, '_')));
-    CHECK(!validToken(std::string(31, 'a')) && !validToken(std::string(257, 'a')));
-    CHECK(!validToken(std::string(32, '!')));
+    CHECK(!validToken(std::string(7, 'a')) && !validToken(std::string(257, 'a')));
+    CHECK(validToken("test@.!+"));
+    for (unsigned c = 0; c < 256; ++c) {
+        CHECK(validToken(std::string(8, static_cast<char>(c))) == (c >= 0x21 && c <= 0x7e));
+    }
     for (auto ip : {"127.0.0.1", "10.0.0.1", "192.168.1.1", "172.31.0.1", "100.64.0.1", "169.254.1.2"})
         CHECK(privateIPv4(ip));
     for (auto ip : {"0.0.0.0", "8.8.8.8", "100.128.0.1", "172.32.0.1", "127.00.0.1", "127.0.0.1.", "::1"})

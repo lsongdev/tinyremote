@@ -13,10 +13,10 @@ static volatile sig_atomic_t stop_requested;
 static void on_signal(int sig) { (void)sig; stop_requested = 1; }
 
 static void print_help(void) {
-    puts("Usage: tailremoted [--listen IPv4] [--port PORT] [--web-root DIR]\n"
+    puts("Usage: tinyremoted [--listen IPv4] [--port PORT] [--web-root DIR]\n"
          "                   [--token-file FILE | --token TOKEN]\n"
          "Defaults to 127.0.0.1:7444. Set TAILREMOTE_TOKEN or --token-file\n"
-         "(preferred) to a random URL-safe token of 32–256 characters.\n"
+         "(preferred) to a random token of 8–256 printable ASCII characters (no spaces).\n"
          "Only loopback or an explicit private IPv4 address is allowed.\n"
          "HTTP signaling requires a trusted encrypted network; never expose\n"
          "this service on the public Internet. Stop with Ctrl-C.");
@@ -24,11 +24,10 @@ static void print_help(void) {
 
 static bool valid_token(const char *value) {
     size_t len = value ? strlen(value) : 0;
-    if (len < 32 || len > 256) return false;
+    if (len < 8 || len > 256) return false;
     for (size_t i = 0; i < len; ++i) {
         unsigned char c = value[i];
-        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
-            !(c >= '0' && c <= '9') && c != '-' && c != '_') return false;
+        if (c < 0x21 || c > 0x7e) return false;
     }
     return true;
 }
@@ -106,7 +105,7 @@ int main(int argc, char **argv) {
             if (strcmp(arg, "--token-file") == 0) {
                 if (!read_token_file(value, token)) { fprintf(stderr, "Unable to read token file.\n"); return 2; }
             } else {
-                if (!valid_token(value)) { fprintf(stderr, "A URL-safe token of 32–256 characters is required.\n"); return 2; }
+                if (!valid_token(value)) { fprintf(stderr, "A token of 8–256 printable ASCII characters (no spaces) is required.\n"); return 2; }
                 memcpy(token, value, strlen(value) + 1);
             }
         } else { fprintf(stderr, "Unknown option. See --help.\n"); return 2; }
@@ -118,7 +117,7 @@ int main(int argc, char **argv) {
     }
     unsetenv("TAILREMOTE_TOKEN");
     if (!valid_token(token)) {
-        fprintf(stderr, "A URL-safe token of 32–256 characters is required.\n"); return 2;
+        fprintf(stderr, "A token of 8–256 printable ASCII characters (no spaces) is required.\n"); return 2;
     }
     if (!valid_bind(cfg.listen_addr)) {
         fprintf(stderr, "Use loopback or an explicit private IPv4 address.\n"); return 2;

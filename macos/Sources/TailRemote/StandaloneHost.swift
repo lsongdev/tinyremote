@@ -6,7 +6,7 @@ import Foundation
 @MainActor
 enum StandaloneHost {
     #if TAILREMOTE_HOST_ONLY
-    private static let commandName = "tailremoted"
+    private static let commandName = "tinyremoted"
     #else
     private static let commandName = "tailremote serve"
     #endif
@@ -22,7 +22,7 @@ enum StandaloneHost {
            \(commandName) permissions [--check]\(inputHelp)
 
     Defaults to 127.0.0.1:7444. Set TAILREMOTE_TOKEN or use --token-file
-    (preferred) with a random URL-safe token of at least 32 characters.
+    (preferred) with a random token of 8–256 printable ASCII characters (no spaces).
     Specify the private IPv4 address explicitly for remote access.
     This service uses HTTP for signaling and must only be used locally or
     over a trusted encrypted network such as your own VPN. Never expose it
@@ -66,9 +66,9 @@ enum StandaloneHost {
                 }
             }
             if !explicitToken { result.token = environment["TAILREMOTE_TOKEN"] }
-            guard let token = result.token, (32...256).contains(token.utf8.count),
-                  token.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else {
-                throw PlatformError("A URL-safe token of 32–256 characters is required.", status: 400)
+            guard let token = result.token, (8...256).contains(token.utf8.count),
+                  token.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else {
+                throw PlatformError("A token of 8–256 printable ASCII characters (no spaces) is required.", status: 400)
             }
             guard let ip = parseIPv4(result.listen), ip[0] == 127 || isPrivate(ip) else {
                 throw PlatformError("Use loopback or an explicit private IPv4 address.", status: 400)
@@ -120,7 +120,7 @@ enum StandaloneHost {
         if args == ["--help"] || args == ["-h"] { print(help); exit(0) }
         #if TAILREMOTE_HOST_ONLY
         guard geteuid() != 0 else {
-            fputs("tailremoted: network Host must run as a normal user.\n", stderr); exit(1)
+            fputs("tinyremoted: network Host must run as a normal user.\n", stderr); exit(1)
         }
         #endif
         if args.first == "permissions" {

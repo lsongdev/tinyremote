@@ -131,7 +131,7 @@ if let webrtcDep {
 let package = Package(
     name: "TailRemote",
     platforms: [.macOS(.v13)],
-    products: hostOnly ? [.executable(name: "tailremote-host", targets: ["TailRemoteHost"])] : [.executable(name: "TailRemote", targets: ["TailRemote"])],
+    products: hostOnly ? [.executable(name: "tinyremoted", targets: ["TailRemoteHost"])] : [.executable(name: "TailRemote", targets: ["TailRemote"])],
     dependencies: packageDeps,
     targets: packageTargets
 )

@@ -422,10 +422,10 @@ bool readToken(const std::wstring& path, std::string& token) {
     return ok;
 }
 void help() {
-    std::puts("Usage: tailremoted [--listen IPv4] [--port PORT] [--web-root DIR]\n"
+    std::puts("Usage: tinyremoted [--listen IPv4] [--port PORT] [--web-root DIR]\n"
               "                   [--token-file FILE | --token TOKEN]\n"
               "Defaults to 127.0.0.1:7444. Set TAILREMOTE_TOKEN or --token-file\n"
-              "(preferred) to a random URL-safe token of 32-256 characters.\n"
+              "(preferred) to a random token of 8-256 printable ASCII characters (no spaces).\n"
               "Only loopback or an explicit private IPv4 address is allowed.\n"
               "HTTP signaling requires a trusted encrypted network. Never expose\n"
               "this service to the public Internet. Stop with Ctrl-C.");
@@ -462,7 +462,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     SetEnvironmentVariableW(L"TAILREMOTE_TOKEN", nullptr);
     if (!tv::standalone::validToken(token)) {
-        std::fprintf(stderr, "A URL-safe token of 32-256 characters is required.\n"); return 2;
+        std::fprintf(stderr, "A token of 8-256 printable ASCII characters (no spaces) is required.\n"); return 2;
     }
     if (!tv::standalone::privateIPv4(bind)) {
         std::fprintf(stderr, "Use loopback or an explicit private IPv4 address.\n"); return 2;

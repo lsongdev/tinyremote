@@ -214,8 +214,8 @@ set(TR_DESKTOP_SOURCES
   src/main.c
 )
 add_executable(tailremote ${TR_HOST_SOURCES} ${TR_DESKTOP_SOURCES})
-add_executable(tailremoted ${TR_HOST_SOURCES} src/standalone_main.c)
-target_compile_definitions(tailremoted PRIVATE TAILREMOTE_HOST_ONLY=1)
+add_executable(tinyremoted ${TR_HOST_SOURCES} src/standalone_main.c)
+target_compile_definitions(tinyremoted PRIVATE TAILREMOTE_HOST_ONLY=1)
 
 option(TAILREMOTE_EMBED_WEB "Embed compressed web assets in the Linux host" ON)
 if(TAILREMOTE_EMBED_WEB)
@@ -231,7 +231,7 @@ if(TAILREMOTE_EMBED_WEB)
     COMMENT "Embedding compressed web assets" VERBATIM)
 endif()
 
-foreach(host_target tailremote tailremoted)
+foreach(host_target tailremote tinyremoted)
   if(TAILREMOTE_EMBED_WEB)
     target_sources(${host_target} PRIVATE src/host/tr_web_assets.c "${TR_WEB_GENERATED}")
     target_compile_definitions(${host_target} PRIVATE TAILREMOTE_EMBED_WEB=1)
@@ -690,7 +690,7 @@ if(BUILD_TESTING)
       set_tests_properties(test_embedded_web PROPERTIES TIMEOUT 30)
       add_test(NAME test_standalone_host
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_standalone.py"
-          $<TARGET_FILE:tailremoted> "${TR_WEB_ROOT}")
+          $<TARGET_FILE:tinyremoted> "${TR_WEB_ROOT}")
       set_tests_properties(test_standalone_host PROPERTIES TIMEOUT 30)
     endif()
     add_test(
@@ -703,7 +703,7 @@ if(BUILD_TESTING)
 endif()
 
 if(LIBEI_FOUND AND SYSTEMD_FOUND)
-  foreach(target tailremote tailremoted test_portal_pipewire test_capture_x11)
+  foreach(target tailremote tinyremoted test_portal_pipewire test_capture_x11)
     if(TARGET ${target})
       target_compile_definitions(${target} PRIVATE TAILREMOTE_HAS_LIBEI=1)
       target_link_libraries(${target} PRIVATE PkgConfig::LIBEI)

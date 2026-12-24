@@ -26,7 +26,7 @@ $buildHttpTests=if($HttpTests){'ON'}else{'OFF'}
     "-DTAILREMOTE_BUILD_STANDALONE=$(if($HostOnly){'ON'}else{'OFF'})" | Out-Host
 if($LASTEXITCODE -ne 0){throw 'CMake configure failed'}
 if($HostOnly){
-    $targets=if($Tests -or $UnitTests){@('tailremoted','test_standalone_policy')}else{@('tailremoted')}
+    $targets=if($Tests -or $UnitTests){@('tinyremoted','test_standalone_policy')}else{@('tinyremoted')}
     & cmake --build $build --config Release --parallel --target @targets | Out-Host
 }else{
     & cmake --build $build --config Release --parallel | Out-Host
@@ -40,10 +40,10 @@ if($HostOnly){
     }
     $dest=Join-Path $root 'build'
     New-Item -ItemType Directory -Force $dest | Out-Null
-    $temp=Join-Path $dest ('.tailremoted-windows-amd64-'+[guid]::NewGuid().ToString('N')+'.exe')
+    $temp=Join-Path $dest ('.tinyremoted-windows-amd64-'+[guid]::NewGuid().ToString('N')+'.exe')
     try {
-        Copy-Item -LiteralPath (Join-Path $out 'tailremoted.exe') -Destination $temp
-        Move-Item -LiteralPath $temp -Destination (Join-Path $dest 'tailremoted-windows-amd64.exe') -Force
+        Copy-Item -LiteralPath (Join-Path $out 'tinyremoted.exe') -Destination $temp
+        Move-Item -LiteralPath $temp -Destination (Join-Path $dest 'tinyremoted-windows-amd64.exe') -Force
     } finally { if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force} }
     $out=$dest
 }

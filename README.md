@@ -1,4 +1,4 @@
-# TailRemote
+# TinyRemote
 
 A lightweight remote desktop host with a browser-based viewer.
 

@@ -387,7 +387,7 @@ static void standalone_auth(tr_host_t *host, tailhttp_conn_t *conn, const tailht
     if (retry_after > 0) { auth_send_rate_limited(conn, retry_after, false); return; }
     tr_jv_t *body = req->body_len <= 2048 ? tr_json_parse(req->body ? req->body : "", req->body_len) : NULL;
     const char *candidate = tr_jv_str(tr_jv_get(body, "token"), "");
-    bool valid = strlen(candidate) >= 32 && strlen(candidate) <= 256 &&
+    bool valid = strlen(candidate) >= 8 && strlen(candidate) <= 256 &&
                  tailhttp_const_time_eq(candidate, host->direct_token);
     tr_json_free(body);
     if (!valid) {
