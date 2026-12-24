@@ -19,9 +19,18 @@ binary = pathlib.Path(sys.argv[1]).resolve()
 base = [str(binary)] if binary.name.startswith('tailremoted-') or (binary.parent / 'web' / 'index.html').is_file() else [str(binary), 'serve', '--web-root', str(root / 'web')]
 env = dict(os.environ)
 env.pop('TAILREMOTE_TOKEN', None)
+# Exercise only help and rejection paths; never start the privileged input helper.
+if binary.name.startswith('tailremoted-'):
+    result = subprocess.run([str(binary), 'input', '--help'], env=env, capture_output=True, timeout=5)
+    assert result.returncode == 0 and b'input' in result.stdout
+    result = subprocess.run([str(binary), 'input', '--unexpected'], env=env, capture_output=True, timeout=5)
+    assert result.returncode == 2
+    if os.geteuid() != 0:
+        result = subprocess.run([str(binary), 'input'], env=env, capture_output=True, timeout=5)
+        assert result.returncode == 1 and b'administrator authorization' in result.stderr
 token = secrets.token_hex(32)
 check = subprocess.run(base[:1] + ([] if binary.name.startswith('tailremoted-') else ['serve']) + ['permissions', '--check'], env=env, capture_output=True, timeout=5)
-assert check.returncode in (0, 1) and b'Screen Recording:' in check.stdout and b'Accessibility:' in check.stdout
+assert check.returncode in (0, 1) and b'Screen capture:' in check.stdout and b'Keyboard and mouse:' in check.stdout
 for args in ([], ['--token', 'short'], ['--token', token, '--listen', '0.0.0.0'],
              ['--token', token, '--listen', '203.0.113.2']):
     result = subprocess.run(base + args, env=env, capture_output=True, timeout=5)

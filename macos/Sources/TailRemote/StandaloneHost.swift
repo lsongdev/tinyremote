@@ -10,11 +10,16 @@ enum StandaloneHost {
     #else
     private static let commandName = "tailremote serve"
     #endif
+    #if TAILREMOTE_HOST_ONLY
+    private static let inputHelp = "\n       \(commandName) input [--help]\n       sudo \(commandName) [host options] (optional lock-screen input)"
+    #else
+    private static let inputHelp = ""
+    #endif
     static let help = """
     Usage: \(commandName) [--listen IPv4] [--port PORT] [--web-root DIR]
                             [--token-file FILE | --token TOKEN]
                             [--no-permission-prompt]
-           \(commandName) permissions [--check]
+           \(commandName) permissions [--check]\(inputHelp)
 
     Defaults to 127.0.0.1:7444. Set TAILREMOTE_TOKEN or use --token-file
     (preferred) with a random URL-safe token of at least 32 characters.
@@ -113,6 +118,11 @@ enum StandaloneHost {
 
     static func run(_ args: [String]) -> Never {
         if args == ["--help"] || args == ["-h"] { print(help); exit(0) }
+        #if TAILREMOTE_HOST_ONLY
+        guard geteuid() != 0 else {
+            fputs("tailremoted: network Host must run as a normal user.\n", stderr); exit(1)
+        }
+        #endif
         if args.first == "permissions" {
             guard args.count == 1 || args == ["permissions", "--check"] else {
                 fputs("Usage: \(commandName) permissions [--check]\n", stderr)

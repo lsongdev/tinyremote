@@ -2,12 +2,18 @@ import AppKit
 import Darwin
 import Foundation
 import Security
+#if !TAILREMOTE_HOST_ONLY
 import ServiceManagement
+#endif
 import SystemConfiguration
 
 /// Manages the embedded SMAppService LaunchDaemon used to inject HID events on the macOS Lock Screen.
 @MainActor
 enum PrivilegedDaemonService {
+    #if TAILREMOTE_HOST_ONLY
+    nonisolated static let socketDirectory = "/var/run/tinyremote"
+    nonisolated static let socketPath = socketDirectory + "/input.sock"
+    #else
     static let plistName = "com.reddawn.tailremote.daemon.plist"
     nonisolated static let socketDirectory = "/var/run/tailremote"
     nonisolated static let socketPath = "/var/run/tailremote/input.sock"
@@ -23,6 +29,7 @@ enum PrivilegedDaemonService {
             try service.unregister()
         }
     }
+    #endif
 }
 
 /// Client that forwards binary input frames to the root LaunchDaemon.
@@ -331,16 +338,70 @@ enum PrivilegedInputDaemon {
         return store
     }
 
-    static func run() -> Never {
+    #if TAILREMOTE_HOST_ONLY
+    static func runStandalone(_ args: [String]) -> Never {
+        let usage = "Usage: tailremoted input [--help]\nRuns only the local input helper; requires explicit administrator authorization."
+        if args == ["--help"] || args == ["-h"] { print(usage); exit(0) }
+        guard args.isEmpty else { fputs(usage + "\n", stderr); exit(2) }
+        guard geteuid() == 0 else {
+            fputs("tailremoted input: requires administrator authorization.\n", stderr)
+            exit(1)
+        }
+        guard trustedPeerRequirement != nil else {
+            fputs("tailremoted input: valid code signing identity required.\n", stderr)
+            exit(1)
+        }
+        run()
+    }
+    #endif
+
+    static func run(hostProcess: Process? = nil) -> Never {
         signal(SIGPIPE, SIG_IGN)
         let executablePath = Bundle.main.executablePath ?? CommandLine.arguments.first ?? ""
         let startupIdentity = BinaryIdentity.capture(atPath: executablePath)
+        #if TAILREMOTE_HOST_ONLY
+        guard geteuid() == 0, trustedPeerRequirement != nil else {
+            fputs("TinyRemote input: administrator authorization and valid code signature required.\n", stderr)
+            exit(1)
+        }
+        #else
         _ = trustedPeerRequirement
+        #endif
         let dir = PrivilegedDaemonService.socketDirectory
+        #if TAILREMOTE_HOST_ONLY
+        // The standalone helper must never replace the legacy App socket or
+        // another active helper. Only a root-owned, non-writable directory is allowed.
+        guard mkdir(dir, 0o755) == 0 || errno == EEXIST else {
+            NSLog("TinyRemote input: cannot create socket directory (%d)", errno); exit(1)
+        }
+        var directoryStat = stat()
+        guard lstat(dir, &directoryStat) == 0,
+              directoryStat.st_mode & S_IFMT == S_IFDIR, directoryStat.st_uid == 0,
+              directoryStat.st_mode & 0o022 == 0 else {
+            NSLog("TinyRemote input: unsafe socket directory"); exit(1)
+        }
+        guard chmod(dir, 0o755) == 0 else {
+            NSLog("TinyRemote input: cannot set socket directory permissions (%d)", errno); exit(1)
+        }
+        let lockFD = open(dir + "/input.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB) == 0 else {
+            NSLog("TinyRemote input: another helper is running or lock unavailable"); exit(1)
+        }
+        let path = PrivilegedDaemonService.socketPath
+        var socketStat = stat()
+        if lstat(path, &socketStat) == 0 {
+            guard socketStat.st_mode & S_IFMT == S_IFSOCK, socketStat.st_uid == 0, unlink(path) == 0 else {
+                NSLog("TinyRemote input: refusing to replace unexpected socket path"); exit(1)
+            }
+        } else if errno != ENOENT {
+            NSLog("TinyRemote input: cannot inspect socket path (%d)", errno); exit(1)
+        }
+        #else
         mkdir(dir, 0o755)
         chmod(dir, 0o755)
         let path = PrivilegedDaemonService.socketPath
         unlink(path)
+        #endif
 
         let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard serverFD >= 0 else {
@@ -378,7 +439,9 @@ enum PrivilegedInputDaemon {
 
         let refreshGate = RefreshGate()
         let refreshIfBinaryReplaced: @Sendable (Int32) -> Bool = { incomingFD in
-            guard let startupIdentity else { return false }
+            // A supervised Host and input helper use the same build for their
+            // full lifetime. Restart both explicitly after a rebuild.
+            guard hostProcess == nil, let startupIdentity else { return false }
             guard isBinaryReplaced(startup: startupIdentity, executablePath: executablePath) else {
                 return false
             }
@@ -427,7 +490,36 @@ enum PrivilegedInputDaemon {
                 }
             }
         }
-        withExtendedLifetime((consoleMonitor, refreshTimer)) {
+        var hostSignals: [DispatchSourceSignal] = []
+        if let hostProcess {
+            hostProcess.terminationHandler = { process in
+                monitorQueue.async {
+                    guard refreshGate.tryTrigger() else { return }
+                    let code = process.terminationReason == .exit ? process.terminationStatus : 128 + process.terminationStatus
+                    performRefreshShutdown(serverFD: serverFD, incomingFD: -1, socketPath: path,
+                        registry: clientRegistry, clientGroup: clientGroup, onExit: { exit(code) })
+                }
+            }
+            do {
+                try hostProcess.run()
+            } catch {
+                fputs("TinyRemote: unable to start the ordinary-user Host.\n", stderr)
+                Darwin.close(serverFD)
+                unlink(path)
+                exit(1)
+            }
+            hostSignals = [SIGINT, SIGTERM].map { sig in
+                signal(sig, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: sig, queue: monitorQueue)
+                source.setEventHandler {
+                    // sudo forwards termination to its ordinary-user command.
+                    if hostProcess.isRunning { hostProcess.terminate() }
+                }
+                source.resume()
+                return source
+            }
+        }
+        withExtendedLifetime((consoleMonitor, refreshTimer, hostProcess, hostSignals)) {
             RunLoop.main.run()
         }
         exit(0)

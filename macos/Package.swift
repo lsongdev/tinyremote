@@ -111,7 +111,7 @@ if hostOnly {
         exclude: ["App.swift", "CLI.swift", "UI", "AITroubleshoot.swift", "NonModalAlert.swift",
                   "Updater.swift", "UpdaterInstall.swift", "UpdaterTypes.swift", "TSAccess.swift",
                   "TailscaleProxyPeer.swift", "PeerDiscovery.swift", "WakeOnLAN.swift", "DirectNetworkBonjour.swift",
-                  "Platform/NativeFileDrag.swift", "Platform/PrivilegedInputDaemon.swift"],
+                  "Platform/NativeFileDrag.swift"],
         swiftSettings: [.define("TAILREMOTE_HOST_ONLY")] + (embedWeb ? [.define("TAILREMOTE_EMBED_WEB")] : [])
     ))
 } else {
